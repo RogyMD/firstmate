@@ -117,11 +117,11 @@ term_app=ConfigTerm
 tmux_target=cfg:pane
 EOF
   NOTIFY_ARGS=(urgent "Fire" "now" r2)
-  run_notify NOTIFY_TERM_APP=EnvTerm || fail "urgent failed"
+  run_notify NOTIFY_TERM_APP=EnvTerm TMUX_PANE=%9 || fail "urgent failed"
   wait_for_call "alerter --title Bosun: needs you now --subtitle Fire --message now --actions Show in terminal --close-label Later --ignore-dnd --group fm-urgent-r2"
   wait_for_call "say -v Alex [[volm 0.8]] Hear ye. Fire"
   assert_grep "open -a EnvTerm" "$CALLS" "env beats config for the terminal app"
-  assert_grep "tmux select-window -t cfg:pane" "$CALLS" "config tmux target used when no env is set"
+  assert_grep "tmux select-window -t cfg:pane" "$CALLS" "config tmux target beats the caller pane"
   pass "fm-notify: config/notify values apply and environment overrides them"
 }
 
@@ -252,12 +252,69 @@ test_remind_schedules_and_reposts_or_drops() {
   assert_grep "remind dropped: t4 is gone" "$HOME_DIR/state/notify.log" "dropped without task meta"
   assert_no_grep "alerter" "$CALLS" "dropped reminder posts nothing"
 
-  printf 'due=1\ntarget=s:w\nlevel=waiting\nref=t5\nurl=\ntitle=Again\nmsg=hello\n' >"$rem"
+  printf 'due=1\ntarget=s:w\nlevel=waiting\nref=t5\nurl=\ntitle=Again\nmsg=hello\n' >"$rem.999999"
   : >"$HOME_DIR/state/t5.meta"
+  : >"$CALLS"
   notify info "other" "call" o5 || fail "info failed"
+  wait_for_call "nohup bash $NOTIFY remind-due"
+  assert_present "$rem.999999" "a normal call leaves the sweep to the detached run"
+  notify remind-due || fail "remind-due failed"
   wait_for_call "alerter --title Firstmate: waiting for you --subtitle Again --message hello --actions Approve"
   assert_absent "$rem" "reposted reminder consumed"
-  pass "fm-notify: Remind schedules a reminder that reposts while the task exists"
+  assert_absent "$rem.999999" "orphaned claim reclaimed"
+  pass "fm-notify: Remind schedules a reminder that reposts while the task exists, reclaiming orphaned claims"
+}
+
+test_clear_matches_exact_refs_and_drops_their_reminders() {
+  new_home
+  mkdir -p "$HOME_DIR/state/notify-reminders"
+  printf '%s\n' fm-waiting-notify-infra-pr fm-sim-infra-pr fm-info-keep >"$HOME_DIR/state/notify-groups"
+  : >"$HOME_DIR/state/notify-reminders/infra-pr.rem"
+  : >"$HOME_DIR/state/notify-reminders/notify-infra-pr.rem"
+  notify sim-done infra-pr || fail "sim-done failed"
+  assert_equals "fm-waiting-notify-infra-pr fm-info-keep" "$(tr '\n' ' ' <"$HOME_DIR/state/notify-groups" | sed 's/ $//')" "only the exact ref cleared"
+  assert_present "$HOME_DIR/state/notify-reminders/notify-infra-pr.rem" "other ref keeps its reminder"
+  notify clear || fail "clear pending failed"
+  assert_absent "$HOME_DIR/state/notify-reminders/notify-infra-pr.rem" "pending clear drops reminders of cleared refs"
+  : >"$HOME_DIR/state/notify-reminders/x.rem"
+  notify clear all || fail "clear all failed"
+  assert_absent "$HOME_DIR/state/notify-reminders/x.rem" "clear all drops every reminder"
+  pass "fm-notify: clear matches exact refs and drops the cleared refs' reminders"
+}
+
+test_tmux_target_config_beats_caller_pane() {
+  new_home
+  printf 'tmux_target=sup:main\n' >"$HOME_DIR/config/notify"
+  NOTIFY_ARGS=(waiting "Plan" "approve?" p1)
+  run_notify ALERTER_REPLY=Approve TMUX_PANE=%7 || fail "waiting failed"
+  wait_for_call "tmux send-keys -t sup:main -l Approved via notification: p1"
+  rm "$HOME_DIR/config/notify"
+  NOTIFY_ARGS=(waiting "Plan" "approve?" p2)
+  run_notify ALERTER_REPLY=Approve TMUX_PANE=%7 || fail "waiting failed"
+  wait_for_call "tmux send-keys -t %7 -l Approved via notification: p2"
+  pass "fm-notify: config tmux_target beats the caller's pane, which beats the default"
+}
+
+test_short_sha_and_failed_drive() {
+  new_home
+  fm_git_init_commit "$HOME_DIR/wt"
+  printf 'worktree=%s\n' "$HOME_DIR/wt" >"$HOME_DIR/state/t6.meta"
+  write_descriptor t6 "$(git -C "$HOME_DIR/wt" rev-parse --short=7 HEAD)"
+  NOTIFY_ARGS=(sim "T" "m" t6)
+  run_notify SIM_STATE=Booted || fail "a 7-character sha prefix of HEAD must be current"
+  write_descriptor t6 "$(git -C "$HOME_DIR/wt" rev-parse HEAD | cut -c1-6)"
+  local rc=0
+  notify sim "T" "m" t6 2>/dev/null || rc=$?
+  expect_code 5 "$rc" "a sha under 7 characters is not trusted"
+
+  write_descriptor t7
+  NOTIFY_ARGS=(waiting "PR" "ready" t7 "https://example.invalid/pr/3")
+  : >"$CALLS"
+  run_notify "ALERTER_REPLY=You drive" XC_APP_RC=1 || fail "waiting failed"
+  wait_for_call "xcrun simctl get_app_container"
+  sleep 0.3
+  assert_no_grep "Sim drive via notification" "$CALLS" "a failed open is not reported as driving"
+  pass "fm-notify: sim accepts a short sha prefix and You drive reports only a real open"
 }
 
 test_osascript_fallback_passes_text_as_arguments() {
@@ -282,4 +339,7 @@ fm_test_run \
   test_sim_boots_launches_and_posts \
   test_open_simulator_writes_hold_and_sim_done_clears \
   test_remind_schedules_and_reposts_or_drops \
+  test_clear_matches_exact_refs_and_drops_their_reminders \
+  test_tmux_target_config_beats_caller_pane \
+  test_short_sha_and_failed_drive \
   test_osascript_fallback_passes_text_as_arguments

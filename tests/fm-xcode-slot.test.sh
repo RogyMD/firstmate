@@ -52,6 +52,7 @@ test_limit_sources() {
   printf '3\n' >"$DIR/max"
   assert_contains "$(slot bash "$SLOT" status)" "max=3" "limit from max file"
   assert_contains "$(slot XCODE_SLOT_MAX=5 bash "$SLOT" status)" "max=5" "env beats max file"
+  assert_contains "$(slot XCODE_SLOT_MAX=0 bash "$SLOT" status)" "max=2" "a zero limit falls back to 2"
   pass "fm-xcode-slot: limit from env, then the max file, then 2"
 }
 
@@ -95,6 +96,37 @@ test_release_leaves_queue() {
   pass "fm-xcode-slot: release also leaves the queue"
 }
 
+test_interrupted_waiter_leaves_queue() {
+  new_dir
+  local pid i=0
+  slot XCODE_SLOT_MAX=1 bash "$SLOT" acquire x >/dev/null || fail "acquire x"
+  env -u XCODE_SLOT_MAX XCODE_SLOT_DIR="$DIR" XCODE_SLOT_POLL_SECS=0.1 XCODE_SLOT_MAX=1 \
+    bash "$SLOT" acquire w >/dev/null 2>&1 &
+  pid=$!
+  until [ -f "$DIR/queue/w" ] || [ "$i" -ge 100 ]; do sleep 0.05; i=$((i + 1)); done
+  assert_present "$DIR/queue/w" "w queued"
+  kill -TERM "$pid"
+  wait "$pid" 2>/dev/null || true
+  assert_absent "$DIR/queue/w" "an interrupted waiter leaves the queue"
+  slot bash "$SLOT" release x >/dev/null || fail "release x"
+  slot XCODE_SLOT_MAX=1 bash "$SLOT" acquire y >/dev/null || fail "acquire y after the interrupted waiter"
+  pass "fm-xcode-slot: an interrupted waiter never blocks the queue"
+}
+
+test_stale_lock_is_broken() {
+  new_dir
+  local dead
+  bash -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  mkdir -p "$DIR/.lock"
+  printf '%s\n' "$dead" >"$DIR/.lock/pid"
+  slot bash "$SLOT" acquire s >/dev/null || fail "acquire with a stale lock"
+  assert_present "$DIR/held/s" "slot taken past a dead owner's lock"
+  assert_absent "$DIR/.lock" "lock released"
+  pass "fm-xcode-slot: a lock left by a dead process is broken"
+}
+
 test_usage_errors() {
   new_dir
   local rc=0
@@ -114,4 +146,6 @@ fm_test_run \
   test_limit_sources \
   test_fifo_order_and_status \
   test_release_leaves_queue \
+  test_interrupted_waiter_leaves_queue \
+  test_stale_lock_is_broken \
   test_usage_errors

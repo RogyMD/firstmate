@@ -16,8 +16,9 @@ voice=Samantha
 # Terminal app brought to the front by urgent notifications (env NOTIFY_TERM_APP).
 term_app=Terminal
 
-# tmux pane that receives typed button results (env NOTIFY_TMUX_TARGET, then TMUX_PANE).
-tmux_target=firstmate:firstmate
+# tmux pane that receives typed button results (env NOTIFY_TMUX_TARGET).
+# Unset, the caller's TMUX_PANE is used, else firstmate:firstmate.
+# tmux_target=firstmate:firstmate
 
 # Delay of the Remind button, in seconds (env NOTIFY_REMIND_SECS).
 remind_secs=900

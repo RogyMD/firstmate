@@ -8,9 +8,10 @@
 #
 # A task keeps its slot across many builds until it releases it, normally when its PR is ready.
 # Acquiring a slot the task already holds succeeds at once.
-# The limit is XCODE_SLOT_MAX, else the number in <dir>/max, else 2.
+# The limit is XCODE_SLOT_MAX, else the number in <dir>/max, else 2; 0 or a non-number means 2.
 # <dir> is XCODE_SLOT_DIR, else <FM_HOME>/state/xcode-slots; it holds held/<task-id>,
-# queue/<task-id> and a mkdir lock.
+# queue/<task-id> and a mkdir lock that records its owner pid; a lock whose owner is gone is broken.
+# An acquire that is interrupted while waiting leaves the queue.
 # A waiting acquire re-checks every XCODE_SLOT_POLL_SECS seconds (default 15).
 # Exit codes: 0 success; 2 usage error.
 set -euo pipefail
@@ -19,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 DIR=${XCODE_SLOT_DIR:-${FM_STATE_OVERRIDE:-$FM_HOME/state}/xcode-slots}
 MAX=${XCODE_SLOT_MAX:-$(cat "$DIR/max" 2>/dev/null || echo 2)}
-case "$MAX" in '' | *[!0-9]*) MAX=2 ;; esac
+case "$MAX" in '' | *[!0-9]* | 0) MAX=2 ;; esac
 POLL=${XCODE_SLOT_POLL_SECS:-15}
 case "$POLL" in '' | *[!0-9.]*) POLL=15 ;; esac
 mkdir -p "$DIR/held" "$DIR/queue"
@@ -30,11 +31,23 @@ usage() {
   exit 2
 }
 
+break_stale_lock() {
+  local owner
+  owner=$(cat "$LOCK/pid" 2>/dev/null) || return 0
+  case "$owner" in '' | *[!0-9]*) return 0 ;; esac
+  kill -0 "$owner" 2>/dev/null && return 0
+  [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$owner" ] || rm -rf "$LOCK"
+}
+
 with_lock() {
-  until mkdir "$LOCK" 2>/dev/null; do sleep 0.2; done
+  until mkdir "$LOCK" 2>/dev/null; do
+    break_stale_lock
+    sleep 0.2
+  done
+  echo $$ >"$LOCK/pid"
   local rc=0
   "$@" || rc=$?
-  rmdir "$LOCK" 2>/dev/null || true
+  rm -rf "$LOCK"
   return $rc
 }
 
@@ -76,6 +89,10 @@ id=${2:-}
 case "$cmd" in
   acquire)
     valid_id "$id"
+    trap '[ -f "$DIR/held/$id" ] || rm -f "$DIR/queue/$id"; [ "$(cat "$LOCK/pid" 2>/dev/null)" != $$ ] || rm -rf "$LOCK"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     announced=0
     until with_lock try_take "$id"; do
       [ $announced = 1 ] || {
@@ -85,6 +102,7 @@ case "$cmd" in
       }
       sleep "$POLL"
     done
+    trap - EXIT INT TERM HUP
     echo "xcode-slot: $id holds a slot"
     ;;
   release)

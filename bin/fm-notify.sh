@@ -16,7 +16,7 @@
 #   fm-notify.sh sim-done <task-id>                          clear that task's notifications, reminder
 #                                                            and review hold
 #   fm-notify.sh remind-due                                  repost reminders whose time has passed
-#                                                            (also runs at the start of every call)
+#                                                            (also started detached by every call)
 #   fm-notify.sh clear    [<ref>|<level>|all|pending]        remove the notifications for one ref, one
 #                                                            level, every posted one, or (default)
 #                                                            every one still waiting on the operator
@@ -32,8 +32,9 @@
 # Approve only reports the press; it never merges or acts on its own.
 #
 # Review simulator descriptor (read by `sim` and `waiting`): data/<task-id>/sim-review.json with
-# keys udid, bundle_id, sha (short HEAD the install was built from) and launch_args (array).
-# `sim` compares sha with the task worktree HEAD named by `worktree=` in state/<task-id>.meta.
+# keys udid, bundle_id, sha (the HEAD the install was built from, at least 7 characters) and
+# launch_args (array).
+# `sim` requires sha to be a prefix of the task worktree HEAD named by `worktree=` in state/<task-id>.meta.
 # Opening the simulator writes data/<task-id>/sim-review.hold; `sim-done` removes it.
 #
 # Configuration: optional local config/notify, `key=value` lines, `#` comments, never sourced.
@@ -42,11 +43,11 @@
 #   urgent_phrase  spoken before an urgent title   default "Your attention please."
 #   voice          `say` voice                     env NOTIFY_VOICE, default Samantha
 #   term_app       terminal app brought forward    env NOTIFY_TERM_APP, default Terminal
-#   tmux_target    supervisor tmux pane            env NOTIFY_TMUX_TARGET, then TMUX_PANE,
-#                                                  default firstmate:firstmate
+#   tmux_target    supervisor tmux pane            env NOTIFY_TMUX_TARGET; default TMUX_PANE,
+#                                                  else firstmate:firstmate
 #   base_sims      simulator UDIDs `sim` must never boot or launch (space or comma separated)
 #   remind_secs    delay of the Remind button      env NOTIFY_REMIND_SECS, default 900
-# NOTIFY_NO_REMIND=1 skips the reminder sweep at the start of a call.
+# NOTIFY_NO_REMIND=1 skips that reminder sweep.
 # See docs/notify.md and docs/examples/notify.
 #
 # Files: state/notify.log, state/notify-groups, state/notify-reminders/<ref>.rem.
@@ -88,7 +89,7 @@ APP_TITLE="$(pick "" title Firstmate)"
 URGENT_PHRASE="$(pick "" urgent_phrase "Your attention please.")"
 VOICE="$(pick "${NOTIFY_VOICE:-}" voice Samantha)"
 TERM_APP="$(pick "${NOTIFY_TERM_APP:-}" term_app Terminal)"
-TMUX_TARGET="$(pick "${NOTIFY_TMUX_TARGET:-${TMUX_PANE:-}}" tmux_target firstmate:firstmate)"
+TMUX_TARGET="$(pick "${NOTIFY_TMUX_TARGET:-}" tmux_target "${TMUX_PANE:-firstmate:firstmate}")"
 BASE_SIMS="$(pick "" base_sims "" | tr ',' ' ')"
 REMIND_SECS="$(pick "${NOTIFY_REMIND_SECS:-}" remind_secs 900)"
 case "$REMIND_SECS" in '' | *[!0-9]* | 0) REMIND_SECS=900 ;; esac
@@ -111,20 +112,34 @@ valid_task_id() {
 
 clock() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev/null || printf '%s' "$1"; }
 
+group_matches() {
+  local which=$1 slug=$2 g=$3 lvl rest
+  lvl="${g#fm-}"
+  lvl="${lvl%%-*}"
+  rest="${g#fm-"$lvl"-}"
+  case "$lvl" in info | waiting | choose | urgent | sim) ;; *) [ "$which" = all ]; return ;; esac
+  case "$which" in
+    all | "$lvl") return 0 ;;
+    pending) case "$lvl" in choose | waiting | urgent | sim) return 0 ;; esac ;;
+  esac
+  [ "$rest" = "$slug" ]
+}
+
 clear_groups() {
   local which="$1" g keep slug
   slug="$(slugify "$which")"
   rm -f "$REMIND_DIR/$slug.rem"
+  [ "$which" != all ] || rm -f "$REMIND_DIR"/*.rem
   if [ -f "$GROUPS_FILE" ]; then
     keep="$(mktemp "$STATE/.notify-groups.XXXXXX")" || return 1
     while IFS= read -r g; do
       [ -n "$g" ] || continue
-      case "$which:$g" in
-        all:* | "$which":fm-"$which"-* | pending:fm-choose-* | pending:fm-waiting-* | pending:fm-urgent-* | pending:fm-sim-* | *:fm-*-"$slug")
-          [ -n "$ALERTER" ] && "$ALERTER" --remove "$g" >/dev/null 2>&1 &
-          ;;
-        *) printf '%s\n' "$g" >>"$keep" ;;
-      esac
+      if group_matches "$which" "$slug" "$g"; then
+        rm -f "$REMIND_DIR/${g#fm-*-}.rem"
+        [ -n "$ALERTER" ] && "$ALERTER" --remove "$g" >/dev/null 2>&1 &
+      else
+        printf '%s\n' "$g" >>"$keep"
+      fi
     done <"$GROUPS_FILE"
     wait 2>/dev/null
     mv "$keep" "$GROUPS_FILE"
@@ -135,8 +150,14 @@ clear_groups() {
 rem_get() { sed -n "s/^$2=//p" "$1" | head -1; }
 
 remind_due() {
-  local f claimed now ref due
+  local f claimed now ref due owner
   now="$(date +%s)"
+  for f in "$REMIND_DIR"/*.rem.*; do
+    [ -f "$f" ] || continue
+    owner="${f##*.}"
+    case "$owner" in '' | *[!0-9]*) continue ;; esac
+    kill -0 "$owner" 2>/dev/null || mv "$f" "${f%.*}" 2>/dev/null || true
+  done
   for f in "$REMIND_DIR"/*.rem; do
     [ -f "$f" ] || continue
     due="$(rem_get "$f" due)"
@@ -160,7 +181,9 @@ if [ "$LEVEL" = remind-due ]; then
   remind_due
   exit 0
 fi
-[ -n "${NOTIFY_NO_REMIND:-}" ] || remind_due
+if [ -z "${NOTIFY_NO_REMIND:-}" ] && [ -d "$REMIND_DIR" ]; then
+  (nohup bash "$0" remind-due </dev/null >/dev/null 2>&1 &)
+fi
 
 if [ "$LEVEL" = sim-done ]; then
   valid_task_id "${2:-}" || { echo "sim-done: invalid task id: ${2:-}" >&2; exit 2; }
@@ -285,10 +308,7 @@ handle() {
     Approve) tell_supervisor "Approved via notification: $REF" ;;
     "Open PR") open_url ;;
     "Open Simulator") open_sim && tell_supervisor "Sim opened via notification: $REF" ;;
-    "You drive")
-      open_sim
-      tell_supervisor "Sim drive via notification: $REF"
-      ;;
+    "You drive") open_sim && tell_supervisor "Sim drive via notification: $REF" ;;
     "$REMIND_LABEL") remind_schedule ;;
     @CONTENTCLICKED)
       if [ "$LEVEL" = sim ]; then
@@ -349,10 +369,16 @@ case "$LEVEL" in
     sim_load || { echo "sim: no descriptor at $DATA/$REF/sim-review.json" >&2; exit 3; }
     wt="$(sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1)"
     head=""
-    [ -z "$wt" ] || head="$(git -C "$wt" rev-parse --short=10 HEAD 2>/dev/null || true)"
-    if [ -n "$head" ] && [ "$head" != "$(sim_field sha)" ]; then
-      echo "sim: stale install ($(sim_field sha), worktree is at $head)" >&2
-      exit 5
+    [ -z "$wt" ] || head="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
+    sha="$(sim_field sha)"
+    if [ -n "$head" ]; then
+      case "${#sha}:$head" in
+        [7-9]:"$sha"* | [1-9][0-9]:"$sha"*) ;;
+        *)
+          echo "sim: stale install (${sha:-no sha}, worktree is at $(printf '%.10s' "$head"))" >&2
+          exit 5
+          ;;
+      esac
     fi
     sim_ensure_running || { echo "sim: app is not running on $SIM_UDID (see $LOG)" >&2; exit 4; }
     sound Hero
