@@ -1,0 +1,27 @@
+# config/notify - optional local settings for bin/fm-notify.sh.
+# Copy this into a local, gitignored config/notify and edit. One key=value per
+# line; blank lines and # comments are ignored, and the file is never sourced.
+# Every key is optional. An environment variable named in the script header
+# overrides the matching key; an absent key keeps the default shown here.
+
+# Title prefix of every notification.
+title=Firstmate
+
+# Spoken before the title of an urgent notification.
+urgent_phrase=Your attention please.
+
+# macOS `say` voice for urgent notifications (env NOTIFY_VOICE).
+voice=Samantha
+
+# Terminal app brought to the front by urgent notifications (env NOTIFY_TERM_APP).
+term_app=Terminal
+
+# tmux pane that receives typed button results (env NOTIFY_TMUX_TARGET).
+# Unset, the caller's TMUX_PANE is used, else firstmate:firstmate.
+# tmux_target=firstmate:firstmate
+
+# Delay of the Remind button, in seconds (env NOTIFY_REMIND_SECS).
+remind_secs=900
+
+# Simulator UDIDs that `sim` must never boot or launch, space or comma separated.
+# base_sims=00000000-0000-0000-0000-000000000000

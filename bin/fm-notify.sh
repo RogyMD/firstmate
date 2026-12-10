@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+# fm-notify.sh - post a local macOS notification to the operator by priority.
+#
+# Usage:
+#   fm-notify.sh info     <title> <message> [<ref>]          banner + Pop; click shows the terminal
+#   fm-notify.sh waiting  <title> <message> [<ref>] [<url>]  banner + Hero; Open PR / Later with a url
+#                                                            (Open PR,Open Simulator when a review
+#                                                            simulator descriptor exists), else
+#                                                            Approve / Later
+#   fm-notify.sh choose   <title> <message> [<ref>]          banner + Sosumi; Open / Later
+#   fm-notify.sh urgent   <title> <message> [<ref>]          Submarine + spoken phrase + alert that
+#                                                            ignores Do Not Disturb + terminal to front
+#   fm-notify.sh sim      <title> <message> <task-id> [<url>]
+#                                                            start the task's review simulator, then
+#                                                            Open Simulator / You drive / Remind / Later
+#   fm-notify.sh sim-done <task-id>                          clear that task's notifications, reminder
+#                                                            and review hold
+#   fm-notify.sh remind-due                                  repost reminders whose time has passed
+#                                                            (also started detached by every call)
+#   fm-notify.sh clear    [<ref>|<level>|all|pending]        remove the notifications for one ref, one
+#                                                            level, every posted one, or (default)
+#                                                            every one still waiting on the operator
+#
+# Each notification's group is fm-<level>-<ref>, so different refs never replace each other.
+# <ref> defaults to <title>.
+# Posting needs `alerter` on PATH; without it a plain `osascript` banner is posted with no buttons.
+# A button press is typed into the supervisor's tmux pane as one line, falling back to
+# `bin/fm-inbox.sh note` when tmux cannot reach it:
+#   Approve         -> "Approved via notification: <ref>"
+#   Open Simulator  -> "Sim opened via notification: <ref>"
+#   You drive       -> "Sim drive via notification: <ref>"
+# Approve only reports the press; it never merges or acts on its own.
+#
+# Review simulator descriptor (read by `sim` and `waiting`): data/<task-id>/sim-review.json with
+# keys udid, bundle_id, sha (the HEAD the install was built from, at least 7 characters) and
+# launch_args (array).
+# `sim` requires sha to be a prefix of the task worktree HEAD named by `worktree=` in state/<task-id>.meta.
+# Opening the simulator writes data/<task-id>/sim-review.hold; `sim-done` removes it.
+#
+# Configuration: optional local config/notify, `key=value` lines, `#` comments, never sourced.
+# Precedence is environment, then config/notify, then the default.
+#   title          notification title prefix       default Firstmate
+#   urgent_phrase  spoken before an urgent title   default "Your attention please."
+#   voice          `say` voice                     env NOTIFY_VOICE, default Samantha
+#   term_app       terminal app brought forward    env NOTIFY_TERM_APP, default Terminal
+#   tmux_target    supervisor tmux pane            env NOTIFY_TMUX_TARGET; default TMUX_PANE,
+#                                                  else firstmate:firstmate
+#   base_sims      simulator UDIDs `sim` must never boot or launch (space or comma separated)
+#   remind_secs    delay of the Remind button      env NOTIFY_REMIND_SECS, default 900
+# NOTIFY_NO_REMIND=1 skips that reminder sweep.
+# See docs/notify.md and docs/examples/notify.
+#
+# Files: state/notify.log, state/notify-groups, state/notify-reminders/<ref>.rem.
+#
+# Exit codes: 0 posted or cleared; 2 unknown level or bad task id; 3 `sim` without a descriptor;
+# 4 `sim` could not start the app; 5 `sim` install is older than the worktree HEAD.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+CONFIG_FILE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/notify"
+DATA="$FM_HOME/data"
+LEVEL="${1:?level: info|waiting|choose|urgent|sim|sim-done|remind-due|clear}"
+
+cfg() {
+  [ -f "$CONFIG_FILE" ] || return 0
+  awk -v k="$1" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      i = index($0, "="); if (i == 0) next
+      key = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+      if (key != k) next
+      val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+      out = val; found = 1
+    }
+    END { if (found) print out }
+  ' "$CONFIG_FILE"
+}
+
+pick() {
+  local env_val=$1 key=$2 default=$3 v
+  if [ -n "$env_val" ]; then printf '%s' "$env_val"; return; fi
+  v="$(cfg "$key")"
+  printf '%s' "${v:-$default}"
+}
+
+APP_TITLE="$(pick "" title Firstmate)"
+URGENT_PHRASE="$(pick "" urgent_phrase "Your attention please.")"
+VOICE="$(pick "${NOTIFY_VOICE:-}" voice Samantha)"
+TERM_APP="$(pick "${NOTIFY_TERM_APP:-}" term_app Terminal)"
+TMUX_TARGET="$(pick "${NOTIFY_TMUX_TARGET:-}" tmux_target "${TMUX_PANE:-firstmate:firstmate}")"
+BASE_SIMS="$(pick "" base_sims "" | tr ',' ' ')"
+REMIND_SECS="$(pick "${NOTIFY_REMIND_SECS:-}" remind_secs 900)"
+case "$REMIND_SECS" in '' | *[!0-9]* | 0) REMIND_SECS=900 ;; esac
+REMIND_LABEL="Remind in $(((REMIND_SECS + 59) / 60)) min"
+
+LOG="$STATE/notify.log"
+GROUPS_FILE="$STATE/notify-groups"
+REMIND_DIR="$STATE/notify-reminders"
+ALERTER="$(command -v alerter || true)"
+SIM_FILE="" SIM_UDID="" SIM_BUNDLE=""
+mkdir -p "$STATE" 2>/dev/null || true
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG" 2>/dev/null || true; }
+
+slugify() { printf '%s' "$1" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60; }
+
+valid_task_id() {
+  case "$1" in '' | .* | *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+clock() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev/null || printf '%s' "$1"; }
+
+group_matches() {
+  local which=$1 slug=$2 g=$3 lvl rest
+  lvl="${g#fm-}"
+  lvl="${lvl%%-*}"
+  rest="${g#fm-"$lvl"-}"
+  case "$lvl" in info | waiting | choose | urgent | sim) ;; *) [ "$which" = all ]; return ;; esac
+  case "$which" in
+    all | "$lvl") return 0 ;;
+    pending) case "$lvl" in choose | waiting | urgent | sim) return 0 ;; esac ;;
+  esac
+  [ "$rest" = "$slug" ]
+}
+
+clear_groups() {
+  local which="$1" g keep slug
+  slug="$(slugify "$which")"
+  rm -f "$REMIND_DIR/$slug.rem"
+  [ "$which" != all ] || rm -f "$REMIND_DIR"/*.rem
+  if [ -f "$GROUPS_FILE" ]; then
+    keep="$(mktemp "$STATE/.notify-groups.XXXXXX")" || return 1
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      if group_matches "$which" "$slug" "$g"; then
+        rm -f "$REMIND_DIR/${g#fm-*-}.rem"
+        [ -n "$ALERTER" ] && "$ALERTER" --remove "$g" >/dev/null 2>&1 &
+      else
+        printf '%s\n' "$g" >>"$keep"
+      fi
+    done <"$GROUPS_FILE"
+    wait 2>/dev/null
+    mv "$keep" "$GROUPS_FILE"
+  fi
+  log "cleared $which"
+}
+
+rem_get() { sed -n "s/^$2=//p" "$1" | head -1; }
+
+remind_due() {
+  local f claimed now ref due owner
+  now="$(date +%s)"
+  for f in "$REMIND_DIR"/*.rem.*; do
+    [ -f "$f" ] || continue
+    owner="${f##*.}"
+    case "$owner" in '' | *[!0-9]*) continue ;; esac
+    kill -0 "$owner" 2>/dev/null || mv "$f" "${f%.*}" 2>/dev/null || true
+  done
+  for f in "$REMIND_DIR"/*.rem; do
+    [ -f "$f" ] || continue
+    due="$(rem_get "$f" due)"
+    case "$due" in '' | *[!0-9]*) continue ;; esac
+    [ "$due" -le "$now" ] || continue
+    claimed="$f.$$"
+    mv "$f" "$claimed" 2>/dev/null || continue
+    ref="$(rem_get "$claimed" ref)"
+    if [ -f "$STATE/$ref.meta" ]; then
+      NOTIFY_NO_REMIND=1 NOTIFY_TMUX_TARGET="$(rem_get "$claimed" target)" bash "$0" \
+        "$(rem_get "$claimed" level)" "$(rem_get "$claimed" title)" "$(rem_get "$claimed" msg)" \
+        "$ref" "$(rem_get "$claimed" url)" || log "remind repost failed: $ref"
+    else
+      log "remind dropped: $ref is gone"
+    fi
+    rm -f "$claimed"
+  done
+}
+
+if [ "$LEVEL" = remind-due ]; then
+  remind_due
+  exit 0
+fi
+if [ -z "${NOTIFY_NO_REMIND:-}" ] && [ -d "$REMIND_DIR" ]; then
+  (nohup bash "$0" remind-due </dev/null >/dev/null 2>&1 &)
+fi
+
+if [ "$LEVEL" = sim-done ]; then
+  valid_task_id "${2:-}" || { echo "sim-done: invalid task id: ${2:-}" >&2; exit 2; }
+  clear_groups "$2"
+  rm -f "$DATA/$2/sim-review.hold"
+  exit 0
+fi
+
+if [ "$LEVEL" = clear ]; then
+  clear_groups "${2:-pending}"
+  exit 0
+fi
+
+case "$LEVEL" in
+  info | waiting | choose | urgent | sim) ;;
+  *)
+    echo "unknown level: $LEVEL (info|waiting|choose|urgent|sim|sim-done|remind-due|clear)" >&2
+    exit 2
+    ;;
+esac
+
+TITLE="${2:?title}"
+MSG="${3:?message}"
+REF="${4:-$TITLE}"
+URL="${5:-}"
+SLUG="$(slugify "$REF")"
+GROUP="fm-$LEVEL-$SLUG"
+
+if [ "$LEVEL" = sim ] && ! valid_task_id "$REF"; then
+  echo "sim: invalid task id: $REF" >&2
+  exit 2
+fi
+
+show_terminal() {
+  tmux select-window -t "$TMUX_TARGET" 2>/dev/null || true
+  open -a "$TERM_APP" 2>/dev/null || true
+}
+
+tell_supervisor() {
+  if tmux send-keys -t "$TMUX_TARGET" -l "$1" 2>/dev/null && sleep 0.3 &&
+    tmux send-keys -t "$TMUX_TARGET" Enter 2>/dev/null; then
+    log "told supervisor: $1 (typed into $TMUX_TARGET)"
+  else
+    "$FM_HOME/bin/fm-inbox.sh" note -- "$1" >/dev/null 2>&1 || true
+    log "told supervisor: $1 (inbox note)"
+  fi
+}
+
+sim_field() { jq -r --arg k "$1" '.[$k] // empty' "$SIM_FILE" 2>/dev/null; }
+
+sim_load() {
+  valid_task_id "$REF" || return 1
+  SIM_FILE="$DATA/$REF/sim-review.json"
+  [ -f "$SIM_FILE" ] || return 1
+  SIM_UDID="$(sim_field udid)"
+  SIM_BUNDLE="$(sim_field bundle_id)"
+  [ -n "$SIM_UDID" ] && [ -n "$SIM_BUNDLE" ]
+}
+
+sim_state() {
+  xcrun simctl list devices -j 2>/dev/null |
+    jq -r --arg u "$1" '[.devices[][] | select(.udid == $u) | .state][0] // empty'
+}
+
+sim_ensure_running() {
+  local state args=() a
+  case " $BASE_SIMS " in *" $SIM_UDID "*)
+    log "sim refused: $SIM_UDID is a base simulator"
+    return 1
+    ;;
+  esac
+  state="$(sim_state "$SIM_UDID")"
+  [ -n "$state" ] || { log "sim missing: $SIM_UDID"; return 1; }
+  if [ "$state" != Booted ]; then
+    xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true
+    timeout 180 xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null 2>&1 ||
+      { log "sim boot failed: $SIM_UDID"; return 1; }
+  fi
+  xcrun simctl get_app_container "$SIM_UDID" "$SIM_BUNDLE" >/dev/null 2>&1 ||
+    { log "sim app missing: $SIM_BUNDLE on $SIM_UDID"; return 1; }
+  while IFS= read -r a; do [ -n "$a" ] && args+=("$a"); done \
+    < <(jq -r '.launch_args[]? // empty' "$SIM_FILE" 2>/dev/null)
+  xcrun simctl launch "$SIM_UDID" "$SIM_BUNDLE" ${args[@]+"${args[@]}"} >/dev/null 2>&1 ||
+    { log "sim launch failed: $SIM_BUNDLE on $SIM_UDID"; return 1; }
+}
+
+open_sim() {
+  [ -n "$SIM_UDID" ] || sim_load || { log "open sim: no descriptor for $REF"; return 1; }
+  sim_ensure_running || return 1
+  if open -Ra DeviceHub 2>/dev/null; then
+    open "devices://device/open?id=$SIM_UDID" 2>/dev/null
+    osascript -e 'tell application id "com.apple.dt.Devices" to activate' >/dev/null 2>&1 ||
+      open -a DeviceHub 2>/dev/null
+  else
+    open -a Simulator --args -CurrentDeviceUDID "$SIM_UDID" 2>/dev/null
+  fi
+  : >"$DATA/$REF/sim-review.hold"
+  log "opened sim $SIM_UDID for $REF"
+}
+
+remind_schedule() {
+  local due tmp
+  mkdir -p "$REMIND_DIR"
+  due=$(($(date +%s) + REMIND_SECS))
+  tmp="$(mktemp "$REMIND_DIR/.tmp.XXXXXX")" || return 1
+  printf 'due=%s\ntarget=%s\nlevel=%s\nref=%s\nurl=%s\ntitle=%s\nmsg=%s\n' \
+    "$due" "$TMUX_TARGET" "$LEVEL" "$REF" "$URL" \
+    "$(printf '%s' "$TITLE" | tr '\n' ' ')" "$(printf '%s' "$MSG" | tr '\n' ' ')" >"$tmp"
+  mv "$tmp" "$REMIND_DIR/$SLUG.rem"
+  # shellcheck disable=SC2016
+  (nohup bash -c 'sleep "$1"; exec bash "$2" remind-due' _ "$REMIND_SECS" "$0" </dev/null >/dev/null 2>&1 &)
+  log "remind $REF at $(clock "$due")"
+}
+
+open_url() {
+  open "$URL" 2>/dev/null || true
+  log "opened $URL"
+}
+
+handle() {
+  case "$1" in
+    Approve) tell_supervisor "Approved via notification: $REF" ;;
+    "Open PR") open_url ;;
+    "Open Simulator") open_sim && tell_supervisor "Sim opened via notification: $REF" ;;
+    "You drive") open_sim && tell_supervisor "Sim drive via notification: $REF" ;;
+    "$REMIND_LABEL") remind_schedule ;;
+    @CONTENTCLICKED)
+      if [ "$LEVEL" = sim ]; then
+        open_sim && tell_supervisor "Sim opened via notification: $REF"
+      elif [ -n "$URL" ]; then
+        open_url
+      else
+        show_terminal
+      fi
+      ;;
+    "Show in terminal" | Open) show_terminal ;;
+  esac
+}
+
+post() {
+  if [ -n "$ALERTER" ]; then
+    grep -qxF "$GROUP" "$GROUPS_FILE" 2>/dev/null || printf '%s\n' "$GROUP" >>"$GROUPS_FILE"
+    (handle "$("$ALERTER" "$@" --group "$GROUP" 2>/dev/null || true)") >/dev/null 2>&1 &
+    disown || true
+  else
+    osascript -e 'on run argv' \
+      -e 'display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)' \
+      -e 'end run' "$MSG" "$APP_TITLE" "$TITLE" >/dev/null 2>&1 || true
+  fi
+}
+
+sound() {
+  (afplay "/System/Library/Sounds/$1.aiff" 2>/dev/null || true) >/dev/null 2>&1 &
+  disown || true
+}
+
+log "$LEVEL [$GROUP] $TITLE | $MSG"
+
+case "$LEVEL" in
+  info)
+    sound Pop
+    post --title "$APP_TITLE" --subtitle "$TITLE" --message "$MSG" --timeout 30
+    ;;
+  waiting)
+    sound Hero
+    if [ -n "$URL" ] && sim_load; then
+      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
+        --actions "Open PR,Open Simulator" --dropdown-label "Open" --close-label "Later"
+    elif [ -n "$URL" ]; then
+      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
+        --actions "Open PR" --close-label "Later"
+    else
+      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
+        --actions "Approve" --close-label "Later"
+    fi
+    ;;
+  choose)
+    sound Sosumi
+    post --title "$APP_TITLE: choose an option" --subtitle "$TITLE" --message "$MSG" \
+      --actions "Open" --close-label "Later"
+    ;;
+  sim)
+    sim_load || { echo "sim: no descriptor at $DATA/$REF/sim-review.json" >&2; exit 3; }
+    wt="$(sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1)"
+    head=""
+    [ -z "$wt" ] || head="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
+    sha="$(sim_field sha)"
+    if [ -n "$head" ]; then
+      case "${#sha}:$head" in
+        [7-9]:"$sha"* | [1-9][0-9]:"$sha"*) ;;
+        *)
+          echo "sim: stale install (${sha:-no sha}, worktree is at $(printf '%.10s' "$head"))" >&2
+          exit 5
+          ;;
+      esac
+    fi
+    sim_ensure_running || { echo "sim: app is not running on $SIM_UDID (see $LOG)" >&2; exit 4; }
+    sound Hero
+    post --title "$APP_TITLE: ready to test" --subtitle "$TITLE" --message "$MSG" \
+      --actions "Open Simulator,You drive,$REMIND_LABEL" --dropdown-label "Test" --close-label "Later"
+    ;;
+  urgent)
+    (
+      afplay /System/Library/Sounds/Submarine.aiff 2>/dev/null || true
+      say -v "$VOICE" "[[volm 0.8]] $URGENT_PHRASE $TITLE" 2>/dev/null ||
+        say "[[volm 0.8]] $URGENT_PHRASE $TITLE" 2>/dev/null || true
+    ) >/dev/null 2>&1 &
+    disown || true
+    post --title "$APP_TITLE: needs you now" --subtitle "$TITLE" --message "$MSG" \
+      --actions "Show in terminal" --close-label "Later" --ignore-dnd
+    show_terminal
+    ;;
+esac
