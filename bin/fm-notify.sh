@@ -3,8 +3,10 @@
 #
 # Usage:
 #   fm-notify.sh info     <title> <message> [<ref>]          banner + Pop; click shows the terminal
-#   fm-notify.sh waiting  <title> <message> [<ref>] [<url>]  banner + Hero; Open PR / Later with a url
-#                                                            (Open PR,Open Simulator when a review
+#   fm-notify.sh waiting  <title> <message> [<ref>] [<url>]  banner + Hero; with a url Open PR / Later
+#                                                            for a GitHub pull request or Open in
+#                                                            browser / Later for any other http(s)
+#                                                            page (plus Open Simulator when a review
 #                                                            simulator descriptor exists), else
 #                                                            Approve / Later
 #   fm-notify.sh choose   <title> <message> [<ref>]          banner + Sosumi; Open / Later
@@ -298,6 +300,15 @@ remind_schedule() {
   log "remind $REF at $(clock "$due")"
 }
 
+url_label() {
+  local pr='^https?://(www\.)?github\.com/[^/]+/[^/]+/pull/[0-9]+([/?#]|$)'
+  if [[ "$URL" =~ ^https?:// ]] && ! [[ "$URL" =~ $pr ]]; then
+    printf 'Open in browser'
+  else
+    printf 'Open PR'
+  fi
+}
+
 open_url() {
   open "$URL" 2>/dev/null || true
   log "opened $URL"
@@ -306,7 +317,7 @@ open_url() {
 handle() {
   case "$1" in
     Approve) tell_supervisor "Approved via notification: $REF" ;;
-    "Open PR") open_url ;;
+    "Open PR" | "Open in browser") open_url ;;
     "Open Simulator") open_sim && tell_supervisor "Sim opened via notification: $REF" ;;
     "You drive") open_sim && tell_supervisor "Sim drive via notification: $REF" ;;
     "$REMIND_LABEL") remind_schedule ;;
@@ -351,10 +362,10 @@ case "$LEVEL" in
     sound Hero
     if [ -n "$URL" ] && sim_load; then
       post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
-        --actions "Open PR,Open Simulator" --dropdown-label "Open" --close-label "Later"
+        --actions "$(url_label),Open Simulator" --dropdown-label "Open" --close-label "Later"
     elif [ -n "$URL" ]; then
       post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
-        --actions "Open PR" --close-label "Later"
+        --actions "$(url_label)" --close-label "Later"
     else
       post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
         --actions "Approve" --close-label "Later"

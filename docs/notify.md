@@ -9,6 +9,7 @@ Each script's header owns its exact usage, arguments, files and exit codes.
 `bin/fm-notify.sh` posts one notification per call at a priority level: `info`, `waiting`, `choose`, `urgent` or `sim`.
 `clear`, `sim-done` and `remind-due` manage notifications already posted.
 Each notification belongs to the group `fm-<level>-<ref>`, so notifications for different refs never replace each other and can be cleared one at a time.
+A `waiting` notification with a URL offers Open PR for a GitHub pull request and Open in browser for any other web page, such as a site preview or a blog post.
 
 Install `alerter` (for example `brew install alerter`) for notifications with buttons.
 Without it the script falls back to a plain `osascript` banner with no buttons.

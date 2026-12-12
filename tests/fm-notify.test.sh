@@ -129,13 +129,18 @@ test_waiting_variants() {
   new_home
   notify waiting "Plan" "approve?" w1 || fail "waiting failed"
   wait_for_call "--actions Approve --close-label Later --group fm-waiting-w1"
-  notify waiting "PR" "ready" w2 "https://example.invalid/pr/1" || fail "waiting url failed"
+  notify waiting "PR" "ready" w2 "https://github.com/example/app/pull/1" || fail "waiting url failed"
   wait_for_call "--actions Open PR --close-label Later --group fm-waiting-w2"
   write_descriptor w3
-  notify waiting "PR" "ready" w3 "https://example.invalid/pr/2" || fail "waiting sim failed"
+  notify waiting "PR" "ready" w3 "https://github.com/example/app/pull/2" || fail "waiting sim failed"
   wait_for_call "--actions Open PR,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-w3"
+  notify waiting "Post" "preview" w4 "https://github.com/example/app/blob/main/pull/1" || fail "waiting page failed"
+  wait_for_call "--actions Open in browser --close-label Later --group fm-waiting-w4"
+  write_descriptor w5
+  notify waiting "Site" "preview" w5 "http://localhost:4000/post" || fail "waiting page sim failed"
+  wait_for_call "--actions Open in browser,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-w5"
   assert_grep "afplay /System/Library/Sounds/Hero.aiff" "$CALLS" "waiting plays Hero"
-  pass "fm-notify: waiting offers Approve, Open PR, or Open PR and Open Simulator"
+  pass "fm-notify: waiting offers Approve, Open PR or Open in browser, plus Open Simulator with a descriptor"
 }
 
 test_approve_types_into_pane_or_falls_back_to_inbox() {
@@ -152,11 +157,21 @@ test_approve_types_into_pane_or_falls_back_to_inbox() {
 
 test_open_pr_opens_the_url() {
   new_home
-  NOTIFY_ARGS=(waiting "PR" "ready" o1 "https://example.invalid/pr/9")
+  NOTIFY_ARGS=(waiting "PR" "ready" o1 "https://github.com/example/app/pull/9")
   run_notify "ALERTER_REPLY=Open PR" || fail "waiting failed"
-  wait_for_call "open https://example.invalid/pr/9"
+  wait_for_call "open https://github.com/example/app/pull/9"
   assert_no_grep "tmux send-keys" "$CALLS" "opening a PR types nothing"
   pass "fm-notify: Open PR opens the URL"
+}
+
+test_open_in_browser_opens_the_url() {
+  new_home
+  NOTIFY_ARGS=(waiting "Post" "preview" o2 "https://example.invalid/blog/post")
+  run_notify "ALERTER_REPLY=Open in browser" || fail "waiting failed"
+  wait_for_call "--actions Open in browser --close-label Later --group fm-waiting-o2"
+  wait_for_call "open https://example.invalid/blog/post"
+  assert_no_grep "tmux send-keys" "$CALLS" "opening a page types nothing"
+  pass "fm-notify: Open in browser opens the URL"
 }
 
 test_clear_scopes() {
@@ -308,7 +323,7 @@ test_short_sha_and_failed_drive() {
   expect_code 5 "$rc" "a sha under 7 characters is not trusted"
 
   write_descriptor t7
-  NOTIFY_ARGS=(waiting "PR" "ready" t7 "https://example.invalid/pr/3")
+  NOTIFY_ARGS=(waiting "PR" "ready" t7 "https://github.com/example/app/pull/3")
   : >"$CALLS"
   run_notify "ALERTER_REPLY=You drive" XC_APP_RC=1 || fail "waiting failed"
   wait_for_call "xcrun simctl get_app_container"
@@ -334,6 +349,7 @@ fm_test_run \
   test_waiting_variants \
   test_approve_types_into_pane_or_falls_back_to_inbox \
   test_open_pr_opens_the_url \
+  test_open_in_browser_opens_the_url \
   test_clear_scopes \
   test_sim_refusals \
   test_sim_boots_launches_and_posts \
