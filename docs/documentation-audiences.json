@@ -126,6 +126,14 @@
   ],
   "surfaces": [
     {
+      "path": "docs/notify.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "docs/examples/notify",
+      "audience": "operator-example"
+    },
+    {
       "path": ".agents/skills/afk/SKILL.md",
       "audience": "agent-runtime"
     },

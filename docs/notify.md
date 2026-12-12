@@ -1,0 +1,64 @@
+# Local operator notifications and Xcode build slots
+
+Three optional macOS helpers let a home reach its operator outside the terminal and share a limited number of Xcode builds between workers.
+Nothing in Firstmate calls them by default; a home opts in by wiring the hook below and by naming the scripts in its own local rules or brief additions.
+Each script's header owns its exact usage, arguments, files and exit codes.
+
+## Notifications
+
+`bin/fm-notify.sh` posts one notification per call at a priority level: `info`, `waiting`, `choose`, `urgent` or `sim`.
+`clear`, `sim-done` and `remind-due` manage notifications already posted.
+Each notification belongs to the group `fm-<level>-<ref>`, so notifications for different refs never replace each other and can be cleared one at a time.
+
+Install `alerter` (for example `brew install alerter`) for notifications with buttons.
+Without it the script falls back to a plain `osascript` banner with no buttons.
+`jq` is required; `tmux` is needed to type button results into the supervisor's pane, and `bin/fm-inbox.sh note` is the fallback when that pane cannot be reached.
+
+The `sim` level and the Open Simulator button use `xcrun simctl` and a per-task review simulator descriptor at `data/<task-id>/sim-review.json`.
+Simulators listed in `base_sims` are never booted or launched.
+
+### Configuration
+
+Copy [`examples/notify`](examples/notify) to the home's local, gitignored `config/notify` and edit it.
+Every key is optional, an environment variable overrides the file where the script header names one, and an absent file keeps the neutral defaults.
+
+### AskUserQuestion hook
+
+`bin/fm-notify-ask.sh` mirrors a Claude Code `AskUserQuestion` prompt as a `choose` notification and clears it once the question is answered.
+Wire it in the home's local, gitignored `.claude/settings.local.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/bin/fm-notify-ask.sh 2>/dev/null || true", "timeout": 10 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/bin/fm-notify-ask.sh answered 2>/dev/null || true", "timeout": 10 }]
+      }
+    ]
+  }
+}
+```
+
+Hook configuration is read when a session starts, so restart the session after changing it.
+
+### Files
+
+The notifier writes `state/notify.log`, `state/notify-groups` and `state/notify-reminders/`.
+
+## Xcode build slots
+
+`bin/fm-xcode-slot.sh` is a first-in, first-out semaphore that caps concurrent Xcode builds on one Mac.
+A worker runs `acquire <task-id>` before building, keeps the slot across builds, and runs `release <task-id>` when it no longer needs it.
+The limit is `XCODE_SLOT_MAX`, else the number in `state/xcode-slots/max`, else 2.
+`status` prints the limit, the holders and the queue.
+
+## Tests
+
+`tests/fm-notify.test.sh`, `tests/fm-notify-ask.test.sh` and `tests/fm-xcode-slot.test.sh` cover the scripts with recording shims, so they never post a notification, play a sound or touch a simulator.
