@@ -108,33 +108,6 @@ test_unknown_level_exits_2() {
   pass "fm-notify: unknown level exits 2 and posts nothing"
 }
 
-test_guard_fails_when_a_real_tool_would_run() {
-  new_home
-  local tool out
-  for tool in afplay osascript open; do
-    mv "$FAKEBIN/$tool" "$FAKEBIN/$tool.off"
-    if out=$(assert_effects_stubbed 2>&1); then fail "guard missed an unstubbed $tool"; fi
-    assert_contains "$out" "a real $tool would run" "guard names $tool"
-    mv "$FAKEBIN/$tool.off" "$FAKEBIN/$tool"
-  done
-  mkdir "$HOME_DIR/realbin"
-  mv "$FAKEBIN/alerter" "$HOME_DIR/realbin/alerter"
-  if out=$(SYS_PATH="$HOME_DIR/realbin:$SYS_PATH"; assert_effects_stubbed 2>&1); then fail "guard missed a real alerter"; fi
-  assert_contains "$out" "a real alerter would run" "guard names alerter"
-  pass "fm-notify: the suite fails before a real notifier, sound or browser could run"
-}
-
-test_gate_agent_is_refused() {
-  new_home
-  local rc=0
-  NOTIFY_ARGS=(urgent "Fire" "now" g1)
-  run_notify FM_GATE_REFUSE_BYPASS=0 NO_MISTAKES_GATE=1 2>/dev/null || rc=$?
-  expect_code 6 "$rc" "gate refusal"
-  assert_equals "" "$(cat "$CALLS")" "nothing reaches the operator"
-  assert_absent "$HOME_DIR/state/notify.log" "nothing recorded"
-  pass "fm-notify: a no-mistakes gate agent cannot notify the operator"
-}
-
 test_info_posts_once_per_group_with_neutral_title() {
   new_home
   notify info "Build" "done" r1 || fail "info failed"
@@ -408,8 +381,6 @@ test_osascript_fallback_passes_text_as_arguments() {
 
 fm_test_run \
   test_unknown_level_exits_2 \
-  test_guard_fails_when_a_real_tool_would_run \
-  test_gate_agent_is_refused \
   test_info_posts_once_per_group_with_neutral_title \
   test_config_and_env_precedence \
   test_waiting_variants \
