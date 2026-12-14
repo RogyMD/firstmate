@@ -1,0 +1,11 @@
+$ fm-notify.sh waiting 'Blog post' 'preview ready' nmopen 'http://127.0.0.1:58833/blog/post.html'   (button reply 'Open in browser' supplied by a stand-in alerter; fm-notify.sh, macOS open and the browser are real)
+exit=0
+buttons shown: [--title] [Firstmate: waiting for you] [--subtitle] [Blog post] [--message] [preview ready] [--actions] [Open in browser] [--close-label] [Later] [--group] [fm-waiting-nmopen]
+--- notify.log
+2026-12-14T00:36:42Z waiting [fm-waiting-nmopen] Blog post | preview ready
+2026-12-14T00:36:43Z opened http://127.0.0.1:58833/blog/post.html
+--- local web server
+Serving HTTP on 127.0.0.1 port 58833 (http://127.0.0.1:58833/) ...
+127.0.0.1 - - [14/Dec/2026 00:36:44] "GET /blog/post.html HTTP/1.1" 200 -
+127.0.0.1 - - [14/Dec/2026 00:36:44] code 404, message File not found
+127.0.0.1 - - [14/Dec/2026 00:36:44] "GET /favicon.ico HTTP/1.1" 404 -

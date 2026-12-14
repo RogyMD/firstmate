@@ -1,0 +1,16 @@
+2026-12-14 00:36:07.796 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:7A5DC4A2:0D97-4AF3] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:08.699 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:7A5DC4A2:0D97-4AF3] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:10.010 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:06AE71AB:6B4A-D08D] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:10.046 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:06AE71AB:6B4A-D08D] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:12.484 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:0FEA7E17:E595-E49C] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:12.505 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:0FEA7E17:E595-E49C] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:14.566 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:C146EE5A:BF1F-2088] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:16.751 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:6C6EBA17:E1C4-3953] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:18.725 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:FA434C6C:FA62-2AF2] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:20.976 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:FC249E89:BA6C-A6A6] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:23.199 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:A627B9F5:E358-120A] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:25.351 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:FB7BD7CF:EC24-2481] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:27.441 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:AF230B6C:C876-3EA3] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:29.752 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:9D57F5CB:463E-76FB] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:31.956 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:BDF23A29:9DE2-52B7] displaying as alert with pinning behavior .alert
+2026-12-14 00:36:34.087 Df NotificationCenter[1071:1fe1] [com.apple.unc:banner] [com.apple.Terminal:82A797D6:2BF0-7279] displaying as alert with pinning behavior .alert

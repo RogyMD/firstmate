@@ -1,0 +1,69 @@
+### BEFORE (base 52db008c)
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-1 'http://localhost:4000/blog/post'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85129 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open PR --close-label Later --group fm-waiting-nmlive85086-1
+  RESULT ok button=[Open PR]
+
+### AFTER
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-2 'http://localhost:4000/blog/post'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85227 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-2
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-3 'https://example.invalid/blog/my-post/'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85317 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-3
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-4 'file://<lab>/preview/index.html'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85405 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-4
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-5 'http://localhost:4000/blog/post'   [bash 3.2.57(1)-release, review simulator present]
+  exit=0
+  live alerter: 85498 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-nmlive85086-5
+  RESULT ok button=[Open in browser,Open Simulator]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-6 'https://github.com/example/app/pull/3'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85584 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open PR --close-label Later --group fm-waiting-nmlive85086-6
+  RESULT ok button=[Open PR]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-7 'https://gitlab.com/group/app/-/merge_requests/3/diffs?tab=a/b'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85683 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open PR --close-label Later --group fm-waiting-nmlive85086-7
+  RESULT ok button=[Open PR]
+  leftover alerter, stopping
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-8 'https://github.com/example/app/pull/3/files'   [bash 3.2.57(1)-release, review simulator present]
+  exit=0
+  live alerter: 85780 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open PR,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-nmlive85086-8
+  RESULT ok button=[Open PR,Open Simulator]
+
+### ADVERSARIAL: pages that only mention a PR
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-9 'https://example.invalid/post?next=https://github.com/example/app/pull/3'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85876 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-9
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-10 'https://example.invalid/post#https://github.com/example/app/pull/3'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 85986 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-10
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-11 'https://example.invalid/blog/how-to-review/pull/3'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 86076 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-11
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-12 'https://example.invalid/a,b/post'   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 86173 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Open in browser --close-label Later --group fm-waiting-nmlive85086-12
+  RESULT ok button=[Open in browser]
+
+$ fm-notify.sh waiting 'Blog post' 'ready to review' nmlive85086-13 ''   [bash 3.2.57(1)-release]
+  exit=0
+  live alerter: 86265 /opt/homebrew/bin/alerter --title Firstmate: waiting for you --subtitle Blog post --message ready to review --actions Approve --close-label Later --group fm-waiting-nmlive85086-13
+  RESULT ok button=[Approve]
+
