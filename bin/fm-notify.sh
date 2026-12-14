@@ -56,7 +56,8 @@
 # Files: state/notify.log, state/notify-groups, state/notify-reminders/<ref>.rem.
 #
 # Exit codes: 0 posted or cleared; 2 unknown level or bad task id; 3 `sim` without a descriptor;
-# 4 `sim` could not start the app; 5 `sim` install is older than the worktree HEAD.
+# 4 `sim` could not start the app; 5 `sim` install is older than the worktree HEAD;
+# 6 refused inside a no-mistakes gate (bin/fm-gate-refuse-lib.sh), where nothing may reach the operator.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,6 +68,13 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG_FILE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/notify"
 DATA="$FM_HOME/data"
 LEVEL="${1:?level: info|waiting|choose|urgent|sim|sim-done|remind-due|clear}"
+
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
+if fm_is_gate_agent "$SCRIPT_DIR"; then
+  echo "fm-notify: refusing to notify the operator from a no-mistakes gate; use tests/fm-notify.test.sh" >&2
+  exit 6
+fi
 
 cfg() {
   [ -f "$CONFIG_FILE" ] || return 0
