@@ -1,0 +1,129 @@
+## 0 Before this change (base 52db008c): blog post is mislabelled
+$ fm-notify.sh waiting Blog\ post Preview\ ready post0 http://127.0.0.1:39668/blog/post.html
+  operator does: nothing (dismisses with Later)
+  | alerter --title Firstmate: waiting for you --subtitle Blog post --message Preview ready --actions Open PR --close-label Later --group fm-waiting-post0
+  => OK buttons=[Open PR] opened=[-]
+
+## 1 Blog-post preview: button opens the page
+$ fm-notify.sh waiting Blog\ post Preview\ ready post1 http://127.0.0.1:39668/blog/post.html
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Blog post --message Preview ready --actions Open in browser --close-label Later --group fm-waiting-post1
+  | open http://127.0.0.1:39668/blog/post.html
+  | page  <title>My new blog post</title>
+  => OK buttons=[Open in browser] opened=[http://127.0.0.1:39668/blog/post.html]
+
+## 2 Live site URL and local file preview
+$ fm-notify.sh waiting Website Live site1 https://blog.example.com/2026/my-post\?ref=a\&b=c#top
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Website --message Live --actions Open in browser --close-label Later --group fm-waiting-site1
+  | open https://blog.example.com/2026/my-post?ref=a&b=c#top
+  => OK buttons=[Open in browser] opened=[https://blog.example.com/2026/my-post?ref=a&b=c#top]
+
+$ fm-notify.sh waiting Website Preview site2 file:///tmp/my\ preview/index.html
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Website --message Preview --actions Open in browser --close-label Later --group fm-waiting-site2
+  | open file:///tmp/my preview/index.html
+  => OK buttons=[Open in browser] opened=[file:///tmp/my preview/index.html]
+
+## 3 Clicking the banner body opens the page; Later opens nothing
+$ fm-notify.sh waiting Blog\ post Preview\ ready post2 http://127.0.0.1:39668/blog/post.html
+  operator does: @CONTENTCLICKED
+  | alerter --title Firstmate: waiting for you --subtitle Blog post --message Preview ready --actions Open in browser --close-label Later --group fm-waiting-post2
+  | open http://127.0.0.1:39668/blog/post.html
+  | page  <title>My new blog post</title>
+  => OK buttons=[Open in browser] opened=[http://127.0.0.1:39668/blog/post.html]
+
+$ fm-notify.sh waiting Blog\ post Preview\ ready post3 http://127.0.0.1:39668/blog/post.html
+  operator does: nothing (dismisses with Later)
+  | alerter --title Firstmate: waiting for you --subtitle Blog post --message Preview ready --actions Open in browser --close-label Later --group fm-waiting-post3
+  => OK buttons=[Open in browser] opened=[-]
+
+## 4 Pull requests keep Open PR
+$ fm-notify.sh waiting PR Ready pr1 https://github.com/a/b/pull/3
+  operator does: Open PR
+  | alerter --title Firstmate: waiting for you --subtitle PR --message Ready --actions Open PR --close-label Later --group fm-waiting-pr1
+  | open https://github.com/a/b/pull/3
+  => OK buttons=[Open PR] opened=[https://github.com/a/b/pull/3]
+
+$ fm-notify.sh waiting PR Ready pr1 https://github.com/a/b/pull/3/files
+  operator does: Open PR
+  | alerter --title Firstmate: waiting for you --subtitle PR --message Ready --actions Open PR --close-label Later --group fm-waiting-pr1
+  | open https://github.com/a/b/pull/3/files
+  => OK buttons=[Open PR] opened=[https://github.com/a/b/pull/3/files]
+
+$ fm-notify.sh waiting PR Ready pr1 https://gitlab.com/a/b/-/merge_requests/3
+  operator does: Open PR
+  | alerter --title Firstmate: waiting for you --subtitle PR --message Ready --actions Open PR --close-label Later --group fm-waiting-pr1
+  | open https://gitlab.com/a/b/-/merge_requests/3
+  => OK buttons=[Open PR] opened=[https://gitlab.com/a/b/-/merge_requests/3]
+
+$ fm-notify.sh waiting PR Ready pr1 https://github.corp.example/a/b/pull/3
+  operator does: Open PR
+  | alerter --title Firstmate: waiting for you --subtitle PR --message Ready --actions Open PR --close-label Later --group fm-waiting-pr1
+  | open https://github.corp.example/a/b/pull/3
+  => OK buttons=[Open PR] opened=[https://github.corp.example/a/b/pull/3]
+
+$ fm-notify.sh waiting PR Ready pr1 https://codeberg.org/a/b/pulls/3
+  operator does: Open PR
+  | alerter --title Firstmate: waiting for you --subtitle PR --message Ready --actions Open PR --close-label Later --group fm-waiting-pr1
+  | open https://codeberg.org/a/b/pulls/3
+  => OK buttons=[Open PR] opened=[https://codeberg.org/a/b/pulls/3]
+
+## 5 Pages that look like PRs are still pages
+$ fm-notify.sh waiting Page Ready pg1 https://blog.example.com/\?next=https://github.com/a/b/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://blog.example.com/?next=https://github.com/a/b/pull/3
+  => OK buttons=[Open in browser] opened=[https://blog.example.com/?next=https://github.com/a/b/pull/3]
+
+$ fm-notify.sh waiting Page Ready pg1 https://blog.example.com/post#https://github.com/a/b/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://blog.example.com/post#https://github.com/a/b/pull/3
+  => OK buttons=[Open in browser] opened=[https://blog.example.com/post#https://github.com/a/b/pull/3]
+
+$ fm-notify.sh waiting Page Ready pg1 https://blog.example.com/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://blog.example.com/pull/3
+  => OK buttons=[Open in browser] opened=[https://blog.example.com/pull/3]
+
+$ fm-notify.sh waiting Page Ready pg1 https://github.com/a/b/blob/main/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://github.com/a/b/blob/main/pull/3
+  => OK buttons=[Open in browser] opened=[https://github.com/a/b/blob/main/pull/3]
+
+$ fm-notify.sh waiting Page Ready pg1 https://github.com/a/b/pulls
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://github.com/a/b/pulls
+  => OK buttons=[Open in browser] opened=[https://github.com/a/b/pulls]
+
+$ fm-notify.sh waiting Page Ready pg1 https://github.com.evil.example/a/b/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://github.com.evil.example/a/b/pull/3
+  => OK buttons=[Open in browser] opened=[https://github.com.evil.example/a/b/pull/3]
+
+$ fm-notify.sh waiting Page Ready pg1 https://a.github.io/pull/3
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Page --message Ready --actions Open in browser --close-label Later --group fm-waiting-pg1
+  | open https://a.github.io/pull/3
+  => OK buttons=[Open in browser] opened=[https://a.github.io/pull/3]
+
+## 6 No URL keeps Approve
+$ fm-notify.sh waiting Plan Approve\? plan1
+  operator does: nothing (dismisses with Later)
+  | alerter --title Firstmate: waiting for you --subtitle Plan --message Approve? --actions Approve --close-label Later --group fm-waiting-plan1
+  => OK buttons=[Approve] opened=[-]
+
+## 7 Page plus review simulator offers both
+$ fm-notify.sh waiting Site\ and\ app Ready ios1 http://127.0.0.1:39668/blog/post.html
+  operator does: Open in browser
+  | alerter --title Firstmate: waiting for you --subtitle Site and app --message Ready --actions Open in browser,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-ios1
+  | open http://127.0.0.1:39668/blog/post.html
+  | page  <title>My new blog post</title>
+  => OK buttons=[Open in browser,Open Simulator] opened=[http://127.0.0.1:39668/blog/post.html]
+
+mismatches: 0

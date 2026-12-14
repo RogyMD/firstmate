@@ -1,0 +1,5 @@
+1..3
+ok - fm-notify-ask: a question posts a choose notification keyed by its tool use id
+ok - fm-notify-ask: answered clears only that question's notification
+ok - fm-notify-ask: malformed input never fails the hook
+FM_TEST_COMPLETE

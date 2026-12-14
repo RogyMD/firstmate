@@ -1,0 +1,19 @@
+1..17
+ok - fm-notify: unknown level exits 2 and posts nothing
+ok - fm-notify: info posts with the default title and records its group once
+ok - fm-notify: config/notify values apply and environment overrides them
+ok - fm-notify: waiting offers Approve, Open PR or Open in browser, plus Open Simulator with a descriptor
+ok - fm-notify: waiting labels every supported forge's review URL Open PR and any other URL Open in browser
+ok - fm-notify: Approve types into the supervisor pane, else leaves an inbox note
+ok - fm-notify: Open PR opens the URL
+ok - fm-notify: Open in browser opens the URL
+ok - fm-notify: clear removes one ref, pending levels, one level, or all
+ok - fm-notify: sim refuses bad ids, missing descriptors, stale installs, missing apps and base simulators
+ok - fm-notify: sim starts the review app and offers a configurable reminder
+ok - fm-notify: Open Simulator writes the hold and sim-done clears it
+ok - fm-notify: Remind schedules a reminder that reposts while the task exists, reclaiming orphaned claims
+ok - fm-notify: clear matches exact refs and drops the cleared refs' reminders
+ok - fm-notify: config tmux_target beats the caller's pane, which beats the default
+ok - fm-notify: sim accepts a short sha prefix and You drive reports only a real open
+ok - fm-notify: without alerter it posts a plain banner with text as arguments
+FM_TEST_COMPLETE
