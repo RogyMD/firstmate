@@ -143,6 +143,31 @@ test_waiting_variants() {
   pass "fm-notify: waiting offers Approve, Open PR or Open in browser, plus Open Simulator with a descriptor"
 }
 
+test_waiting_url_labels() {
+  new_home
+  printf 'github.example.com\n' >"$HOME_DIR/config/github-hosts"
+  local n=0 label url
+  while read -r label url; do
+    n=$((n + 1))
+    notify waiting "Link" "ready" "u$n" "$url" || fail "waiting failed: $url"
+    wait_for_call "--actions $(printf '%s' "$label" | tr _ ' ') --close-label Later --group fm-waiting-u$n"
+  done <<'EOF'
+Open_PR https://github.com/example/app/pull/3/files
+Open_PR https://github.com/example/app/pull/3?w=1#discussion_r1
+Open_PR https://gitlab.com/group/sub/app/-/merge_requests/3
+Open_PR https://gitlab.example.com/group/app/-/merge_requests/3/diffs?tab=a/b
+Open_PR https://github.example.com/example/app/pull/3
+Open_PR https://codeberg.org/example/app/pulls/3
+Open_PR https://review.example.com/c/example/app/+/3
+Open_in_browser https://github.com/example/app/pulls
+Open_in_browser https://example.invalid/?next=https://github.com/example/app/pull/3
+Open_in_browser file:///tmp/preview/index.html
+Open_in_browser /tmp/preview/index.html
+Open_in_browser index.html
+EOF
+  pass "fm-notify: waiting labels every supported forge's review URL Open PR and any other URL Open in browser"
+}
+
 test_approve_types_into_pane_or_falls_back_to_inbox() {
   new_home
   NOTIFY_ARGS=(waiting "Plan" "approve?" a1)
@@ -347,6 +372,7 @@ fm_test_run \
   test_info_posts_once_per_group_with_neutral_title \
   test_config_and_env_precedence \
   test_waiting_variants \
+  test_waiting_url_labels \
   test_approve_types_into_pane_or_falls_back_to_inbox \
   test_open_pr_opens_the_url \
   test_open_in_browser_opens_the_url \

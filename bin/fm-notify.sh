@@ -4,11 +4,12 @@
 # Usage:
 #   fm-notify.sh info     <title> <message> [<ref>]          banner + Pop; click shows the terminal
 #   fm-notify.sh waiting  <title> <message> [<ref>] [<url>]  banner + Hero; with a url Open PR / Later
-#                                                            for a GitHub pull request or Open in
-#                                                            browser / Later for any other http(s)
-#                                                            page (plus Open Simulator when a review
-#                                                            simulator descriptor exists), else
-#                                                            Approve / Later
+#                                                            for a pull request, merge request or
+#                                                            change URL on a forge fm-pr-lib.sh
+#                                                            supports, or Open in browser / Later
+#                                                            for any other url (plus Open Simulator
+#                                                            when a review simulator descriptor
+#                                                            exists), else Approve / Later
 #   fm-notify.sh choose   <title> <message> [<ref>]          banner + Sosumi; Open / Later
 #   fm-notify.sh urgent   <title> <message> [<ref>]          Submarine + spoken phrase + alert that
 #                                                            ignores Do Not Disturb + terminal to front
@@ -59,6 +60,8 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-pr-lib.sh
+. "$SCRIPT_DIR/fm-pr-lib.sh"
 FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG_FILE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/notify"
@@ -300,14 +303,17 @@ remind_schedule() {
   log "remind $REF at $(clock "$due")"
 }
 
-url_label() {
-  local pr='^https?://(www\.)?github\.com/[^/]+/[^/]+/pull/[0-9]+([/?#]|$)'
-  if [[ "$URL" =~ ^https?:// ]] && ! [[ "$URL" =~ $pr ]]; then
-    printf 'Open in browser'
-  else
-    printf 'Open PR'
-  fi
-}
+url_label() (
+  prefix="${URL%%[?#]*}"
+  while [[ "$prefix" == */* ]]; do
+    if fm_pr_url_parse "$prefix"; then
+      printf 'Open PR'
+      exit
+    fi
+    prefix="${prefix%/*}"
+  done
+  printf 'Open in browser'
+)
 
 open_url() {
   open "$URL" 2>/dev/null || true
