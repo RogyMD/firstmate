@@ -10,7 +10,7 @@ Each script's header owns its exact usage, arguments, files and exit codes.
 `clear`, `sim-done` and `remind-due` manage notifications already posted.
 Each notification belongs to the group `fm-<level>-<ref>`, so notifications for different refs never replace each other and can be cleared one at a time.
 A `waiting` notification with a URL offers Open PR for a pull request, merge request or change on any supported forge and Open in browser for anything else, such as a site preview, a blog post or a local `file://` page.
-A GitHub Enterprise host counts as a forge only when [`config/github-hosts`](configuration.md) lists it.
+A GitHub Enterprise host counts as a forge only when [`config/github-hosts`](configuration.md#github-enterprise-hosts-configgithub-hosts) lists it.
 
 Install `alerter` (for example `brew install alerter`) for notifications with buttons.
 Without it the script falls back to a plain `osascript` banner with no buttons.
