@@ -25,13 +25,27 @@ make_shims() {
     real=$(command -v "$tool") || fail "host tool missing: $tool"
     ln -s "$real" "$bin/$tool"
   done
-  for tool in afplay say osascript nohup; do
+  for tool in afplay say nohup; do
     printf '#!/bin/sh\nprintf "%%s\\n" "%s $*" >> "$CALLS"\n' "$tool" >"$bin/$tool"
   done
   printf '#!/bin/sh\nprintf "%%s\\n" "alerter $*" >> "$CALLS"\ncase "$*" in --remove*) exit 0 ;; esac\nprintf "%%s" "${ALERTER_REPLY:-}"\n' >"$bin/alerter"
   printf '#!/bin/sh\nprintf "%%s\\n" "tmux $*" >> "$CALLS"\nexit "${TMUX_RC:-0}"\n' >"$bin/tmux"
   printf '#!/bin/sh\nprintf "%%s\\n" "open $*" >> "$CALLS"\n[ "$1" != -Ra ]\n' >"$bin/open"
   printf '#!/bin/sh\nshift\nexec "$@"\n' >"$bin/timeout"
+  # APP_PIDS_FILE holds the pids of the running app; QUIT_WORKS=0 is an app that ignores quit.
+  cat >"$bin/osascript" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *NSRunningApplication*)
+    [ -f "${APP_PIDS_FILE:-}" ] || exit "${PIDS_RC:-0}"
+    while read -r p; do kill -0 "$p" 2>/dev/null && echo "$p"; done <"$APP_PIDS_FILE"
+    exit 0 ;;
+esac
+printf '%s\n' "osascript $*" >> "$CALLS"
+case "$*" in *"to quit"*) [ "${QUIT_WORKS:-1}" = 0 ] || rm -f "$APP_PIDS_FILE" ;; esac
+EOF
+  printf '#!/bin/sh\nprintf "%%s\\n" "ditto $*" >> "$CALLS"\ncp -R "$1" "$2"\nexit "${DITTO_RC:-0}"\n' >"$bin/ditto"
+  printf '#!/bin/sh\nfor f; do :; done\ncat "$f"\n' >"$bin/plutil"
   cat >"$bin/xcrun" <<'EOF'
 #!/bin/sh
 printf '%s\n' "xcrun $*" >> "$CALLS"
@@ -49,7 +63,7 @@ EOF
 new_home() {
   CASE=$((CASE + 1))
   HOME_DIR="$TMP_ROOT/home$CASE"
-  mkdir -p "$HOME_DIR/state" "$HOME_DIR/config" "$HOME_DIR/data" "$HOME_DIR/bin"
+  mkdir -p "$HOME_DIR/user/.Trash" "$HOME_DIR/Applications" "$HOME_DIR/state" "$HOME_DIR/config" "$HOME_DIR/data" "$HOME_DIR/bin"
   CALLS="$HOME_DIR/calls.log"
   : >"$CALLS"
   FAKEBIN="$HOME_DIR/fakebin"
@@ -62,7 +76,7 @@ new_home() {
 # alerter may instead be absent: the osascript fallback case removes it.
 assert_effects_stubbed() {
   local tool found
-  for tool in alerter afplay say osascript open tmux xcrun; do
+  for tool in alerter afplay say osascript open tmux xcrun ditto plutil; do
     found=$(PATH="$FAKEBIN:$SYS_PATH" command -v "$tool" || true)
     [ "$found" = "$FAKEBIN/$tool" ] || { [ "$tool" = alerter ] && [ -z "$found" ]; } ||
       fail "a real $tool would run: ${found:-missing}"
@@ -73,6 +87,7 @@ run_notify() {
   assert_effects_stubbed
   env -u TMUX_PANE -u NOTIFY_TMUX_TARGET -u NOTIFY_TERM_APP -u NOTIFY_VOICE -u NOTIFY_REMIND_SECS \
     -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    HOME="$HOME_DIR/user" NOTIFY_APPLICATIONS_DIR="$HOME_DIR/Applications" \
     FM_HOME="$HOME_DIR" CALLS="$CALLS" PATH="$FAKEBIN:$SYS_PATH" "$@" bash "$NOTIFY" "${NOTIFY_ARGS[@]}"
 }
 
@@ -96,6 +111,26 @@ write_descriptor() {
   mkdir -p "$HOME_DIR/data/$id"
   printf '{"udid":"SIM-1","bundle_id":"com.example.app","sha":"%s","launch_args":["-flag","on"]}\n' "$sha" \
     >"$HOME_DIR/data/$id/sim-review.json"
+}
+
+# A task with a current worktree, a built Demo.app and its descriptor. The plutil
+# shim reads the bundle id as the whole Info.plist.
+write_mac_build() {
+  local id=$1 sha=${2:-}
+  [ -d "$HOME_DIR/wt" ] || fm_git_init_commit "$HOME_DIR/wt"
+  printf 'worktree=%s\n' "$HOME_DIR/wt" >"$HOME_DIR/state/$id.meta"
+  MAC_BUILD="$HOME_DIR/build/Demo.app"
+  mkdir -p "$MAC_BUILD/Contents" "$HOME_DIR/data/$id"
+  printf 'com.example.demo\n' >"$MAC_BUILD/Contents/Info.plist"
+  printf 'new\n' >"$MAC_BUILD/version"
+  [ -n "$sha" ] || sha=$(git -C "$HOME_DIR/wt" rev-parse --short=10 HEAD)
+  printf '{"app_path":"%s","bundle_id":"com.example.demo","sha":"%s"}\n' "$MAC_BUILD" "$sha" \
+    >"$HOME_DIR/data/$id/mac-review.json"
+}
+
+install_old_app() {
+  mkdir -p "$HOME_DIR/Applications/Demo.app"
+  printf 'old\n' >"$HOME_DIR/Applications/Demo.app/version"
 }
 
 test_unknown_level_exits_2() {
@@ -379,6 +414,119 @@ test_osascript_fallback_passes_text_as_arguments() {
   pass "fm-notify: without alerter it posts a plain banner with text as arguments"
 }
 
+test_open_app_button_needs_a_valid_descriptor() {
+  new_home
+  write_mac_build m1
+  notify waiting "Plan" "approve?" m1 || fail "waiting failed"
+  wait_for_call "--actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-m1"
+  notify waiting "PR" "ready" m1 "https://github.com/example/app/pull/1" || fail "waiting url failed"
+  wait_for_call "--actions Open PR,Open App --dropdown-label Open --close-label Later --group fm-waiting-m1"
+  write_descriptor m1
+  notify waiting "PR" "ready" m1 "https://github.com/example/app/pull/1" || fail "waiting both failed"
+  wait_for_call "--actions Open PR,Open Simulator,Open App --dropdown-label Open --close-label Later"
+
+  local err
+  write_mac_build m2 deadbeef00
+  err=$(notify waiting "Plan" "approve?" m2 2>&1) || fail "waiting stale failed"
+  assert_contains "$err" "stale test build (deadbeef00" "stale build reported"
+  wait_for_call "--actions Approve --close-label Later --group fm-waiting-m2"
+  write_mac_build m3 "$(git -C "$HOME_DIR/wt" rev-parse HEAD | cut -c1-6)"
+  err=$(notify waiting "Plan" "approve?" m3 2>&1) || fail "waiting short sha failed"
+  assert_contains "$err" "stale test build" "a sha under 7 characters is not trusted"
+  write_mac_build m4
+  rm "$HOME_DIR/state/m4.meta"
+  err=$(notify waiting "Plan" "approve?" m4 2>&1) || fail "waiting without worktree failed"
+  assert_contains "$err" "worktree is at unknown" "a build that cannot be compared is not offered"
+  pass "fm-notify: waiting offers Open App only with a valid Mac test build"
+}
+
+test_open_app_installs_and_opens() {
+  new_home
+  write_mac_build n1
+  install_old_app
+  sleep 60 &
+  local pid=$!
+  printf '%s\n' "$pid" >"$HOME_DIR/pids"
+  NOTIFY_ARGS=(waiting "PR" "ready" n1 "https://github.com/example/app/pull/1")
+  run_notify "ALERTER_REPLY=Open App" APP_PIDS_FILE="$HOME_DIR/pids" || fail "waiting failed"
+  wait_for_call "tmux send-keys -t firstmate:firstmate -l App opened via notification: n1"
+  assert_grep "to quit" "$CALLS" "asks the running app to quit"
+  kill -0 "$pid" 2>/dev/null || fail "an app that quits must not be killed"
+  kill "$pid"
+  assert_grep "ditto $MAC_BUILD $HOME_DIR/Applications/Demo.app" "$CALLS" "copies the build"
+  assert_grep "open $HOME_DIR/Applications/Demo.app" "$CALLS" "opens the installed copy"
+  assert_equals new "$(cat "$HOME_DIR/Applications/Demo.app/version")" "new build installed"
+  assert_equals old "$(cat "$HOME_DIR/user/.Trash/Demo "*.app/version)" "old app is in the Trash"
+  assert_present "$MAC_BUILD/version" "build left in place"
+
+  : >"$CALLS"
+  rm -rf "$HOME_DIR/Applications/Demo.app"
+  NOTIFY_ARGS=(waiting "Plan" "approve?" n1)
+  run_notify "ALERTER_REPLY=Open App" TMUX_RC=1 || fail "waiting failed"
+  wait_for_call "inbox note -- App opened via notification: n1"
+  assert_no_grep "to quit" "$CALLS" "an app that is not running is not asked to quit"
+  pass "fm-notify: Open App quits, trashes, installs and opens, then tells the supervisor"
+}
+
+test_open_app_terminates_an_app_that_ignores_quit() {
+  new_home
+  write_mac_build k1
+  sleep 60 &
+  local pid=$!
+  sleep 60 &
+  local other=$!
+  printf '%s\n' "$pid" >"$HOME_DIR/pids"
+  NOTIFY_ARGS=(waiting "Plan" "approve?" k1)
+  run_notify "ALERTER_REPLY=Open App" APP_PIDS_FILE="$HOME_DIR/pids" QUIT_WORKS=0 || fail "waiting failed"
+  # Reap it here: an unreaped child would still answer kill -0.
+  wait "$pid" 2>/dev/null
+  wait_for_call "-l App opened via notification: k1"
+  kill -0 "$other" 2>/dev/null || fail "only the app's own process may be terminated"
+  kill "$other"
+  pass "fm-notify: Open App terminates only an app that does not quit"
+}
+
+# Press Open App on a posted notification after shell command $2 changed the
+# world under it, and expect the refusal $1. Further arguments are environment.
+press_open_app_after() {
+  local want=$1 change=$2
+  shift 2
+  : >"$CALLS"
+  cat >"$FAKEBIN/alerter" <<EOF
+#!/bin/sh
+printf '%s\\n' "alerter \$*" >> "\$CALLS"
+case "\$*" in
+  *",Open App"*) $change; printf 'Open App' ;;
+esac
+EOF
+  NOTIFY_ARGS=(waiting "Plan" "approve?" r1)
+  run_notify X=1 "$@" || fail "waiting failed"
+  wait_for_call "--subtitle Open App failed --message $want"
+  assert_equals old "$(cat "$HOME_DIR/Applications/Demo.app/version")" "installed app kept: $want"
+  assert_equals "" "$(ls "$HOME_DIR/user/.Trash")" "nothing left in the Trash: $want"
+  assert_no_grep "App opened via notification" "$CALLS" "refusal is not reported as opened: $want"
+}
+
+test_open_app_refuses_and_says_why() {
+  new_home
+  install_old_app
+  write_mac_build r1
+  press_open_app_after "the test build is missing: $MAC_BUILD" "rm -rf '$MAC_BUILD'"
+  write_mac_build r1
+  press_open_app_after "the test build is com.other, not com.example.demo" \
+    "echo com.other >'$MAC_BUILD/Contents/Info.plist'"
+  write_mac_build r1
+  press_open_app_after "stale test build" \
+    "git -C '$HOME_DIR/wt' -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m next"
+  write_mac_build r1
+  press_open_app_after "the test build descriptor is gone" "rm '$HOME_DIR/data/r1/mac-review.json'"
+  write_mac_build r1
+  press_open_app_after "the running Demo could not be quit" : PIDS_RC=1
+  press_open_app_after "the test build could not be copied" : DITTO_RC=1
+  assert_no_grep "open $HOME_DIR" "$CALLS" "a failed copy opens nothing"
+  pass "fm-notify: Open App refuses a missing, mismatched or stale build and restores after a failed copy"
+}
+
 fm_test_run \
   test_unknown_level_exits_2 \
   test_info_posts_once_per_group_with_neutral_title \
@@ -396,4 +544,8 @@ fm_test_run \
   test_clear_matches_exact_refs_and_drops_their_reminders \
   test_tmux_target_config_beats_caller_pane \
   test_short_sha_and_failed_drive \
-  test_osascript_fallback_passes_text_as_arguments
+  test_osascript_fallback_passes_text_as_arguments \
+  test_open_app_button_needs_a_valid_descriptor \
+  test_open_app_installs_and_opens \
+  test_open_app_terminates_an_app_that_ignores_quit \
+  test_open_app_refuses_and_says_why

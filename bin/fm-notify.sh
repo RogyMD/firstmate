@@ -9,7 +9,9 @@
 #                                                            supports, or Open in browser / Later
 #                                                            for any other url (plus Open Simulator
 #                                                            when a review simulator descriptor
-#                                                            exists), else Approve / Later
+#                                                            exists), else Approve / Later; either
+#                                                            way plus Open App when a valid Mac
+#                                                            test build descriptor exists
 #   fm-notify.sh choose   <title> <message> [<ref>]          banner + Sosumi; Open / Later
 #   fm-notify.sh urgent   <title> <message> [<ref>]          Submarine + spoken phrase + alert that
 #                                                            ignores Do Not Disturb + terminal to front
@@ -32,6 +34,7 @@
 #   Approve         -> "Approved via notification: <ref>"
 #   Open Simulator  -> "Sim opened via notification: <ref>"
 #   You drive       -> "Sim drive via notification: <ref>"
+#   Open App        -> "App opened via notification: <ref>"
 # Approve only reports the press; it never merges or acts on its own.
 #
 # Review simulator descriptor (read by `sim` and `waiting`): data/<task-id>/sim-review.json with
@@ -39,6 +42,15 @@
 # launch_args (array).
 # `sim` requires sha to be a prefix of the task worktree HEAD named by `worktree=` in state/<task-id>.meta.
 # Opening the simulator writes data/<task-id>/sim-review.hold; `sim-done` removes it.
+#
+# Mac test build descriptor (read by `waiting`): data/<task-id>/mac-review.json with keys app_path
+# (absolute path to the built .app), bundle_id and sha (the commit the build came from, at least 7
+# characters). It is valid when the app exists, its Info.plist carries bundle_id, and sha is a
+# prefix of the task worktree HEAD; an invalid one is reported on stderr and offers no button.
+# Open App checks it again, quits every running copy of bundle_id (terminating one that has not
+# quit after about 5 seconds, unsaved changes included), moves /Applications/<name>.app to ~/.Trash
+# under a timestamped name, copies the build into /Applications and opens it. If it cannot finish
+# it posts the reason as an `info` notification; a failed copy puts the old app back.
 #
 # Configuration: optional local config/notify, `key=value` lines, `#` comments, never sourced.
 # Precedence is environment, then config/notify, then the default.
@@ -51,6 +63,7 @@
 #   base_sims      simulator UDIDs `sim` must never boot or launch (space or comma separated)
 #   remind_secs    delay of the Remind button      env NOTIFY_REMIND_SECS, default 900
 # NOTIFY_NO_REMIND=1 skips that reminder sweep.
+# NOTIFY_APPLICATIONS_DIR replaces /Applications as the Open App install folder (environment only).
 # See docs/notify.md and docs/examples/notify.
 #
 # Files: state/notify.log, state/notify-groups, state/notify-reminders/<ref>.rem.
@@ -105,6 +118,8 @@ GROUPS_FILE="$STATE/notify-groups"
 REMIND_DIR="$STATE/notify-reminders"
 ALERTER="$(command -v alerter || true)"
 SIM_FILE="" SIM_UDID="" SIM_BUNDLE=""
+APPLICATIONS_DIR="${NOTIFY_APPLICATIONS_DIR:-/Applications}"
+MAC_APP="" MAC_BUNDLE="" MAC_PROBLEM=""
 mkdir -p "$STATE" 2>/dev/null || true
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG" 2>/dev/null || true; }
@@ -237,6 +252,19 @@ tell_supervisor() {
   fi
 }
 
+worktree_head() {
+  local wt
+  wt="$(sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1)"
+  [ -z "$wt" ] || git -C "$wt" rev-parse HEAD 2>/dev/null || true
+}
+
+sha_is_current() {
+  case "${#1}:$2" in
+    [7-9]:"$1"* | [1-9][0-9]:"$1"*) return 0 ;;
+  esac
+  return 1
+}
+
 sim_field() { jq -r --arg k "$1" '.[$k] // empty' "$SIM_FILE" 2>/dev/null; }
 
 sim_load() {
@@ -289,6 +317,97 @@ open_sim() {
   log "opened sim $SIM_UDID for $REF"
 }
 
+# Load and check the Mac test build descriptor. On failure MAC_PROBLEM says why,
+# and stays empty when the task simply has no descriptor.
+mac_load() {
+  local file sha head actual
+  MAC_PROBLEM=""
+  valid_task_id "$REF" || return 1
+  file="$DATA/$REF/mac-review.json"
+  [ -f "$file" ] || return 1
+  MAC_APP="$(jq -r '.app_path // empty' "$file" 2>/dev/null)"
+  MAC_APP="${MAC_APP%/}"
+  MAC_BUNDLE="$(jq -r '.bundle_id // empty' "$file" 2>/dev/null)"
+  sha="$(jq -r '.sha // empty' "$file" 2>/dev/null)"
+  case "$MAC_APP" in
+    /*.app) ;;
+    *) MAC_PROBLEM="app_path is not an absolute path to an .app"; return 1 ;;
+  esac
+  [ -n "$MAC_BUNDLE" ] || { MAC_PROBLEM="the descriptor has no bundle_id"; return 1; }
+  [ -d "$MAC_APP" ] || { MAC_PROBLEM="the test build is missing: $MAC_APP"; return 1; }
+  actual="$(plutil -extract CFBundleIdentifier raw -o - "$MAC_APP/Contents/Info.plist" 2>/dev/null)" || actual=""
+  [ "$actual" = "$MAC_BUNDLE" ] ||
+    { MAC_PROBLEM="the test build is ${actual:-unidentified}, not $MAC_BUNDLE"; return 1; }
+  head="$(worktree_head)"
+  sha_is_current "$sha" "$head" || {
+    MAC_PROBLEM="stale test build (${sha:-no sha}, worktree is at $(printf '%.10s' "${head:-unknown}"))"
+    return 1
+  }
+}
+
+# Print the pid of every running copy of the app; fail when that cannot be read.
+mac_pids() {
+  osascript -l JavaScript -e 'function run(argv) {
+    ObjC.import("AppKit");
+    return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0])
+      .js.map(a => a.processIdentifier).join("\n");
+  }' "$MAC_BUNDLE" 2>/dev/null
+}
+
+mac_wait_quit() {
+  local tries=$1 pids
+  while :; do
+    pids="$(mac_pids)" && [ -z "$pids" ] && return 0
+    [ "$tries" -gt 0 ] || return 1
+    tries=$((tries - 1))
+    sleep 0.5
+  done
+}
+
+mac_quit() {
+  local pids pid
+  pids="$(mac_pids)" || return 1
+  [ -n "$pids" ] || return 0
+  # Bounded: the quit event blocks while the app shows a save dialog.
+  timeout 5 osascript -e 'on run argv' -e 'ignoring application responses' \
+    -e 'tell application id (item 1 of argv) to quit' \
+    -e 'end ignoring' -e 'end run' "$MAC_BUNDLE" >/dev/null 2>&1 || true
+  mac_wait_quit 10 && return 0
+  pids="$(mac_pids)" || return 1
+  for pid in $pids; do kill "$pid" 2>/dev/null || true; done
+  mac_wait_quit 4
+}
+
+mac_install() {
+  local name dest old=""
+  mac_load || { MAC_PROBLEM="${MAC_PROBLEM:-the test build descriptor is gone}"; return 1; }
+  name="$(basename "$MAC_APP" .app)"
+  dest="$APPLICATIONS_DIR/$name.app"
+  [ ! "$MAC_APP" -ef "$dest" ] || { MAC_PROBLEM="app_path is the installed app itself: $dest"; return 1; }
+  mac_quit || { MAC_PROBLEM="the running $name could not be quit"; return 1; }
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    old="$HOME/.Trash/$name $(date +%Y-%m-%d-%H%M%S).app"
+    mv "$dest" "$old" 2>/dev/null ||
+      { MAC_PROBLEM="the old $name could not be moved to the Trash"; return 1; }
+  fi
+  if ! ditto "$MAC_APP" "$dest" 2>/dev/null; then
+    MAC_PROBLEM="the test build could not be copied to $dest"
+    rm -rf "$dest"
+    [ -z "$old" ] || mv "$old" "$dest" 2>/dev/null ||
+      MAC_PROBLEM="$MAC_PROBLEM; the old app is in the Trash"
+    return 1
+  fi
+  open "$dest" 2>/dev/null || { MAC_PROBLEM="$dest was installed but did not open"; return 1; }
+  log "installed and opened $dest for $REF"
+}
+
+open_app() {
+  mac_install && return 0
+  log "open app failed for $REF: $MAC_PROBLEM"
+  NOTIFY_NO_REMIND=1 bash "$0" info "Open App failed" "$MAC_PROBLEM" "$REF"
+  return 1
+}
+
 remind_schedule() {
   local due tmp
   mkdir -p "$REMIND_DIR"
@@ -326,6 +445,7 @@ handle() {
     "Open PR" | "Open in browser") open_url ;;
     "Open Simulator") open_sim && tell_supervisor "Sim opened via notification: $REF" ;;
     "You drive") open_sim && tell_supervisor "Sim drive via notification: $REF" ;;
+    "Open App") open_app && tell_supervisor "App opened via notification: $REF" ;;
     "$REMIND_LABEL") remind_schedule ;;
     @CONTENTCLICKED)
       if [ "$LEVEL" = sim ]; then
@@ -366,16 +486,23 @@ case "$LEVEL" in
     ;;
   waiting)
     sound Hero
-    if [ -n "$URL" ] && sim_load; then
-      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
-        --actions "$(url_label),Open Simulator" --dropdown-label "Open" --close-label "Later"
-    elif [ -n "$URL" ]; then
-      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
-        --actions "$(url_label)" --close-label "Later"
-    else
-      post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
-        --actions "Approve" --close-label "Later"
+    actions=Approve dropdown=Choose
+    if [ -n "$URL" ]; then
+      actions="$(url_label)" dropdown=Open
+      ! sim_load || actions="$actions,Open Simulator"
     fi
+    if mac_load; then
+      actions="$actions,Open App"
+    elif [ -n "$MAC_PROBLEM" ]; then
+      echo "waiting: no Open App button: $MAC_PROBLEM" >&2
+      log "no Open App button for $REF: $MAC_PROBLEM"
+    fi
+    case "$actions" in
+      *,*) set -- --actions "$actions" --dropdown-label "$dropdown" ;;
+      *) set -- --actions "$actions" ;;
+    esac
+    post --title "$APP_TITLE: waiting for you" --subtitle "$TITLE" --message "$MSG" \
+      "$@" --close-label "Later"
     ;;
   choose)
     sound Sosumi
@@ -384,18 +511,11 @@ case "$LEVEL" in
     ;;
   sim)
     sim_load || { echo "sim: no descriptor at $DATA/$REF/sim-review.json" >&2; exit 3; }
-    wt="$(sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1)"
-    head=""
-    [ -z "$wt" ] || head="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
+    head="$(worktree_head)"
     sha="$(sim_field sha)"
-    if [ -n "$head" ]; then
-      case "${#sha}:$head" in
-        [7-9]:"$sha"* | [1-9][0-9]:"$sha"*) ;;
-        *)
-          echo "sim: stale install (${sha:-no sha}, worktree is at $(printf '%.10s' "$head"))" >&2
-          exit 5
-          ;;
-      esac
+    if [ -n "$head" ] && ! sha_is_current "$sha" "$head"; then
+      echo "sim: stale install (${sha:-no sha}, worktree is at $(printf '%.10s' "$head"))" >&2
+      exit 5
     fi
     sim_ensure_running || { echo "sim: app is not running on $SIM_UDID (see $LOG)" >&2; exit 4; }
     sound Hero

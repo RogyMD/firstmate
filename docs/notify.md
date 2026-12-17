@@ -19,6 +19,11 @@ Without it the script falls back to a plain `osascript` banner with no buttons.
 The `sim` level and the Open Simulator button use `xcrun simctl` and a per-task review simulator descriptor at `data/<task-id>/sim-review.json`.
 Simulators listed in `base_sims` are never booted or launched.
 
+A `waiting` notification also offers Open App when the task has a valid Mac test build descriptor at `data/<task-id>/mac-review.json`.
+Pressing it quits the running app, moves the installed copy to the Trash, copies the test build into `/Applications` and opens it there, so macOS permissions such as Accessibility keep working.
+A running app that does not quit within a few seconds is terminated, which discards its unsaved changes.
+The script header owns the descriptor keys and the checks.
+
 ### Configuration
 
 Copy [`examples/notify`](examples/notify) to the home's local, gitignored `config/notify` and edit it.
@@ -63,4 +68,4 @@ The limit is `XCODE_SLOT_MAX`, else the number in `state/xcode-slots/max`, else 
 
 ## Tests
 
-`tests/fm-notify.test.sh`, `tests/fm-notify-ask.test.sh` and `tests/fm-xcode-slot.test.sh` cover the scripts with recording shims, so they never post a notification, play a sound or touch a simulator.
+`tests/fm-notify.test.sh`, `tests/fm-notify-ask.test.sh` and `tests/fm-xcode-slot.test.sh` cover the scripts with recording shims, so they never post a notification, play a sound, touch a simulator or install an app.
