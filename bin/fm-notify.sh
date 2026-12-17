@@ -47,11 +47,11 @@
 # (absolute path to the built .app), bundle_id and sha (the commit the build came from, at least 7
 # characters). It is valid when the app exists, its Info.plist carries bundle_id, and sha is a
 # prefix of the task worktree HEAD; an invalid one is reported on stderr and offers no button.
-# Open App checks it again, refuses when an installed /Applications/<name>.app does not carry
-# bundle_id, quits every running copy of bundle_id (refusing when one has not quit after about 5
-# seconds), moves /Applications/<name>.app to ~/.Trash under a timestamped name, copies the build
-# into /Applications and opens it. If it cannot finish it posts the reason as an `info`
-# notification; a failed copy puts the old app back.
+# Open App checks it again, refuses when app_path is the installed /Applications/<name>.app itself
+# or that installed app does not carry bundle_id, quits every running copy of bundle_id (refusing
+# when one has not quit after about 5 seconds), moves /Applications/<name>.app to ~/.Trash under a
+# timestamped name, copies the build into /Applications and opens it. If it cannot finish it posts
+# the reason as an `info` notification; a failed copy puts the old app back.
 #
 # Configuration: optional local config/notify, `key=value` lines, `#` comments, never sourced.
 # Precedence is environment, then config/notify, then the default.

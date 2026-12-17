@@ -2,9 +2,10 @@
 # Tests for bin/fm-notify.sh, the local priority notifier.
 #
 # Every external effect is a recording shim on PATH (alerter, afplay, say,
-# osascript, open, tmux, xcrun, nohup, timeout) and FM_HOME is a temp root, so
-# no case posts a real notification, plays a sound, types into a pane or boots
-# a simulator. Button presses are simulated by the alerter shim printing the
+# osascript, open, tmux, xcrun, ditto, plutil, nohup, timeout) and FM_HOME, HOME
+# and NOTIFY_APPLICATIONS_DIR are temp folders, so no case posts a real
+# notification, plays a sound, types into a pane, boots a simulator or touches
+# an installed app or the Trash. Button presses are simulated by the alerter shim printing the
 # reply named in ALERTER_REPLY; the handler runs in the background, so those
 # cases wait for its recorded effect with a bounded poll.
 set -u
