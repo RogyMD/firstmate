@@ -98,7 +98,7 @@ notify() {
 
 wait_for_call() {
   local needle=$1 i=0
-  while [ "$i" -lt 100 ]; do
+  while [ "$i" -lt 300 ]; do
     grep -qF -- "$needle" "$CALLS" 2>/dev/null && return 0
     sleep 0.05
     i=$((i + 1))
@@ -129,7 +129,8 @@ write_mac_build() {
 }
 
 install_old_app() {
-  mkdir -p "$HOME_DIR/Applications/Demo.app"
+  mkdir -p "$HOME_DIR/Applications/Demo.app/Contents"
+  printf '%s\n' "${1:-com.example.demo}" >"$HOME_DIR/Applications/Demo.app/Contents/Info.plist"
   printf 'old\n' >"$HOME_DIR/Applications/Demo.app/version"
 }
 
@@ -468,24 +469,6 @@ test_open_app_installs_and_opens() {
   pass "fm-notify: Open App quits, trashes, installs and opens, then tells the supervisor"
 }
 
-test_open_app_terminates_an_app_that_ignores_quit() {
-  new_home
-  write_mac_build k1
-  sleep 60 &
-  local pid=$!
-  sleep 60 &
-  local other=$!
-  printf '%s\n' "$pid" >"$HOME_DIR/pids"
-  NOTIFY_ARGS=(waiting "Plan" "approve?" k1)
-  run_notify "ALERTER_REPLY=Open App" APP_PIDS_FILE="$HOME_DIR/pids" QUIT_WORKS=0 || fail "waiting failed"
-  # Reap it here: an unreaped child would still answer kill -0.
-  wait "$pid" 2>/dev/null
-  wait_for_call "-l App opened via notification: k1"
-  kill -0 "$other" 2>/dev/null || fail "only the app's own process may be terminated"
-  kill "$other"
-  pass "fm-notify: Open App terminates only an app that does not quit"
-}
-
 # Press Open App on a posted notification after shell command $2 changed the
 # world under it, and expect the refusal $1. Further arguments are environment.
 press_open_app_after() {
@@ -527,6 +510,41 @@ test_open_app_refuses_and_says_why() {
   pass "fm-notify: Open App refuses a missing, mismatched or stale build and restores after a failed copy"
 }
 
+test_open_app_leaves_a_different_installed_app_alone() {
+  new_home
+  install_old_app com.example.demo.production
+  write_mac_build r1
+  sleep 60 &
+  local pid=$!
+  printf '%s\n' "$pid" >"$HOME_DIR/pids"
+  press_open_app_after "the installed Demo is com.example.demo.production, not com.example.demo" : \
+    APP_PIDS_FILE="$HOME_DIR/pids"
+  assert_no_grep "to quit" "$CALLS" "nothing is quit before the refusal"
+  rm "$HOME_DIR/Applications/Demo.app/Contents/Info.plist"
+  press_open_app_after "the installed Demo is unidentified, not com.example.demo" : \
+    APP_PIDS_FILE="$HOME_DIR/pids"
+  assert_no_grep "to quit" "$CALLS" "nothing is quit before the refusal"
+  kill "$pid"
+  pass "fm-notify: Open App does not replace an installed app with another bundle id"
+}
+
+test_open_app_refuses_when_the_app_does_not_quit() {
+  new_home
+  install_old_app
+  write_mac_build r1
+  sleep 60 &
+  local pid=$!
+  printf '%s\n' "$pid" >"$HOME_DIR/pids"
+  press_open_app_after "the running Demo could not be quit" : APP_PIDS_FILE="$HOME_DIR/pids" QUIT_WORKS=0
+  assert_grep "to quit" "$CALLS" "asks the running app to quit"
+  # A terminated child still answers kill -0 until it is reaped, so check its state.
+  case "$(ps -o stat= -p "$pid")" in
+    "" | Z*) fail "an app that ignores quit must be left running" ;;
+  esac
+  kill "$pid"
+  pass "fm-notify: Open App leaves an app that does not quit running and says why"
+}
+
 fm_test_run \
   test_unknown_level_exits_2 \
   test_info_posts_once_per_group_with_neutral_title \
@@ -547,5 +565,6 @@ fm_test_run \
   test_osascript_fallback_passes_text_as_arguments \
   test_open_app_button_needs_a_valid_descriptor \
   test_open_app_installs_and_opens \
-  test_open_app_terminates_an_app_that_ignores_quit \
-  test_open_app_refuses_and_says_why
+  test_open_app_refuses_and_says_why \
+  test_open_app_leaves_a_different_installed_app_alone \
+  test_open_app_refuses_when_the_app_does_not_quit

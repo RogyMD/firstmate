@@ -47,10 +47,11 @@
 # (absolute path to the built .app), bundle_id and sha (the commit the build came from, at least 7
 # characters). It is valid when the app exists, its Info.plist carries bundle_id, and sha is a
 # prefix of the task worktree HEAD; an invalid one is reported on stderr and offers no button.
-# Open App checks it again, quits every running copy of bundle_id (terminating one that has not
-# quit after about 5 seconds, unsaved changes included), moves /Applications/<name>.app to ~/.Trash
-# under a timestamped name, copies the build into /Applications and opens it. If it cannot finish
-# it posts the reason as an `info` notification; a failed copy puts the old app back.
+# Open App checks it again, refuses when an installed /Applications/<name>.app does not carry
+# bundle_id, quits every running copy of bundle_id (refusing when one has not quit after about 5
+# seconds), moves /Applications/<name>.app to ~/.Trash under a timestamped name, copies the build
+# into /Applications and opens it. If it cannot finish it posts the reason as an `info`
+# notification; a failed copy puts the old app back.
 #
 # Configuration: optional local config/notify, `key=value` lines, `#` comments, never sourced.
 # Precedence is environment, then config/notify, then the default.
@@ -317,6 +318,13 @@ open_sim() {
   log "opened sim $SIM_UDID for $REF"
 }
 
+# Print the bundle id of the app at path $1; fail when it cannot be read.
+mac_bundle_id() {
+  local id
+  id="$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null)" || return 1
+  printf '%s\n' "$id"
+}
+
 # Load and check the Mac test build descriptor. On failure MAC_PROBLEM says why,
 # and stays empty when the task simply has no descriptor.
 mac_load() {
@@ -335,7 +343,7 @@ mac_load() {
   esac
   [ -n "$MAC_BUNDLE" ] || { MAC_PROBLEM="the descriptor has no bundle_id"; return 1; }
   [ -d "$MAC_APP" ] || { MAC_PROBLEM="the test build is missing: $MAC_APP"; return 1; }
-  actual="$(plutil -extract CFBundleIdentifier raw -o - "$MAC_APP/Contents/Info.plist" 2>/dev/null)" || actual=""
+  actual="$(mac_bundle_id "$MAC_APP")"
   [ "$actual" = "$MAC_BUNDLE" ] ||
     { MAC_PROBLEM="the test build is ${actual:-unidentified}, not $MAC_BUNDLE"; return 1; }
   head="$(worktree_head)"
@@ -354,8 +362,14 @@ mac_pids() {
   }' "$MAC_BUNDLE" 2>/dev/null
 }
 
-mac_wait_quit() {
-  local tries=$1 pids
+mac_quit() {
+  local pids tries=10
+  pids="$(mac_pids)" || return 1
+  [ -n "$pids" ] || return 0
+  # Bounded: the quit event blocks while the app shows a save dialog.
+  timeout 5 osascript -e 'on run argv' -e 'ignoring application responses' \
+    -e 'tell application id (item 1 of argv) to quit' \
+    -e 'end ignoring' -e 'end run' "$MAC_BUNDLE" >/dev/null 2>&1 || true
   while :; do
     pids="$(mac_pids)" && [ -z "$pids" ] && return 0
     [ "$tries" -gt 0 ] || return 1
@@ -364,26 +378,17 @@ mac_wait_quit() {
   done
 }
 
-mac_quit() {
-  local pids pid
-  pids="$(mac_pids)" || return 1
-  [ -n "$pids" ] || return 0
-  # Bounded: the quit event blocks while the app shows a save dialog.
-  timeout 5 osascript -e 'on run argv' -e 'ignoring application responses' \
-    -e 'tell application id (item 1 of argv) to quit' \
-    -e 'end ignoring' -e 'end run' "$MAC_BUNDLE" >/dev/null 2>&1 || true
-  mac_wait_quit 10 && return 0
-  pids="$(mac_pids)" || return 1
-  for pid in $pids; do kill "$pid" 2>/dev/null || true; done
-  mac_wait_quit 4
-}
-
 mac_install() {
-  local name dest old=""
+  local name dest actual old=""
   mac_load || { MAC_PROBLEM="${MAC_PROBLEM:-the test build descriptor is gone}"; return 1; }
   name="$(basename "$MAC_APP" .app)"
   dest="$APPLICATIONS_DIR/$name.app"
   [ ! "$MAC_APP" -ef "$dest" ] || { MAC_PROBLEM="app_path is the installed app itself: $dest"; return 1; }
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    actual="$(mac_bundle_id "$dest")"
+    [ "$actual" = "$MAC_BUNDLE" ] ||
+      { MAC_PROBLEM="the installed $name is ${actual:-unidentified}, not $MAC_BUNDLE"; return 1; }
+  fi
   mac_quit || { MAC_PROBLEM="the running $name could not be quit"; return 1; }
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     old="$HOME/.Trash/$name $(date +%Y-%m-%d-%H%M%S).app"
