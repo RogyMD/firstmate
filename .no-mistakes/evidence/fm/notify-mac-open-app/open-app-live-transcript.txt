@@ -1,0 +1,117 @@
+Real: bin/fm-notify.sh, plutil, ditto, mv, git, open, running-app lookup, AppKit apps, tmux on a private socket.
+Recorded only: alerter (returns the button press), afplay, say. Install folder and home are temporary, not /Applications.
+Quit request delivered with NSRunningApplication.terminate(), not the script's AppleScript quit event: macOS reported (-1744) that event would raise a consent prompt here.
+
+S1 Buttons offered for a valid Mac test build
+   afplay /System/Library/Sounds/Hero.aiff
+   afplay /System/Library/Sounds/Hero.aiff
+   alerter --title Firstmate: waiting for you --subtitle Plan --message approve? --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+   alerter --title Firstmate: waiting for you --subtitle PR --message ready --actions Open PR,Open App --dropdown-label Open --close-label Later --group fm-waiting-task
+   PASS no url: Approve + Open App
+   PASS PR url: Open PR + Open App
+
+S2 Press Open App while the old app is running
+   before: 20912 LAB/home-s2/Applications/Lab Demo.app/Contents/MacOS/labapp (version 1.0-old)
+   installed version: 2.0-test
+   Trash: Lab Demo 2026-12-17-022451.app;
+   running: 21531 LAB/home-s2/Applications/Lab Demo.app/Contents/MacOS/labapp
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Lab Demo --message test it --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     quit request -> com.fmlab.s2
+     open LAB/home-s2/Applications/Lab Demo.app
+     tmux send-keys -t sup -l App opened via notification: task
+     tmux send-keys -t sup Enter
+   PASS old process gone
+   PASS test build installed
+   PASS exactly one copy runs, from the install folder
+   PASS old app is in the Trash, intact
+   PASS installed signature valid
+   PASS build kept
+   supervisor pane (real tmux):
+     App opened via notification: task
+     App opened via notification: task
+   PASS supervisor pane got the line
+
+S3 Press Open App with nothing installed
+   installed version: 2.0-test
+   Trash: 
+   running: 22225 LAB/home-s3/Applications/Lab Demo.app/Contents/MacOS/labapp
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Lab Demo --message test it --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     open LAB/home-s3/Applications/Lab Demo.app
+     tmux send-keys -t sup -l App opened via notification: task
+     tmux send-keys -t sup Enter
+   PASS installed and running
+   PASS Trash empty
+
+S4 Installed app of the same name is a different app, and running
+   before: 22364 LAB/home-s4/Applications/Lab Demo.app/Contents/MacOS/labapp (version 1.0-old)
+   installed version: 1.0-old
+   Trash: 
+   running: 22364 LAB/home-s4/Applications/Lab Demo.app/Contents/MacOS/labapp
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Lab Demo --message test it --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     afplay /System/Library/Sounds/Pop.aiff
+     alerter --title Firstmate --subtitle Open App failed --message the installed Lab Demo is com.fmlab.s4.production, not com.fmlab.s4 --timeout 30 --group fm-info-task
+   PASS reason posted: the installed Lab Demo is com.fmlab.s4.production, not com.fmlab.s4
+   PASS supervisor not told it opened
+   PASS old version kept
+   PASS Trash empty
+   PASS other app still running
+   PASS never asked to quit
+
+S5 Running app refuses to quit (unsaved changes)
+   before: 22593 LAB/home-s5/Applications/Lab Demo.app/Contents/MacOS/labapp (version 1.0-old)
+   installed version: 1.0-old
+   Trash: 
+   running: 22593 LAB/home-s5/Applications/Lab Demo.app/Contents/MacOS/labapp
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Lab Demo --message test it --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     quit request -> com.fmlab.s5
+     afplay /System/Library/Sounds/Pop.aiff
+     alerter --title Firstmate --subtitle Open App failed --message the running Lab Demo could not be quit --timeout 30 --group fm-info-task
+   PASS reason posted: the running Lab Demo could not be quit
+   PASS supervisor not told it opened
+   PASS old version kept
+   PASS Trash empty
+   PASS was asked to quit
+   PASS same process still running, not killed
+
+S6 Stale or wrong build
+   stderr: waiting: no Open App button: stale test build (074e9c901e, worktree is at 147e0d85bd)
+   afplay /System/Library/Sounds/Hero.aiff
+   alerter --title Firstmate: waiting for you --subtitle Plan --message approve? --actions Approve --close-label Later --group fm-waiting-task
+   PASS stale: no Open App button, reason on stderr
+   installed version: 1.0-old
+   Trash: 
+   running: 
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Plan --message approve? --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     afplay /System/Library/Sounds/Pop.aiff
+     alerter --title Firstmate --subtitle Open App failed --message stale test build (147e0d85bd805d2aed97af10cc3f0932de2840a0, worktree is at a572823feb) --timeout 30 --group fm-info-task
+   PASS reason posted: stale test build
+   PASS supervisor not told it opened
+   PASS old version kept
+   PASS Trash empty
+
+S7 Copy fails half way (unreadable file in the build)
+   installed version: 1.0-old
+   Trash: 
+   running: 
+   calls:
+     afplay /System/Library/Sounds/Hero.aiff
+     alerter --title Firstmate: waiting for you --subtitle Lab Demo --message test it --actions Approve,Open App --dropdown-label Choose --close-label Later --group fm-waiting-task
+     afplay /System/Library/Sounds/Pop.aiff
+     alerter --title Firstmate --subtitle Open App failed --message the test build could not be copied to LAB/home-s7/Applications/Lab Demo.app --timeout 30 --group fm-info-task
+   PASS reason posted: the test build could not be copied
+   PASS supervisor not told it opened
+   PASS old version kept
+   PASS Trash empty
+   PASS restored app signature valid
+
+failed checks: 0
