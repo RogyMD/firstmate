@@ -71,4 +71,4 @@ The limit is `XCODE_SLOT_MAX`, else the number in `state/xcode-slots/max`, else 
 
 ## Tests
 
-`tests/fm-notify.test.sh`, `tests/fm-notify-ask.test.sh` and `tests/fm-xcode-slot.test.sh` cover the scripts with recording shims, so they never post a notification, play a sound, touch a simulator or install an app.
+`tests/fm-notify.test.sh`, `tests/fm-notify-ask.test.sh` and `tests/fm-xcode-slot.test.sh` cover the scripts with recording shims, so they never post a notification, play a sound, touch a simulator, open Xcode or install an app.
