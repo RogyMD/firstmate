@@ -478,19 +478,19 @@ test_open_in_xcode_opens_the_project() {
 test_open_in_xcode_failure_is_reported() {
   new_home
   write_xcode_task x6 "My App.xcodeproj"
+  cat >"$FAKEBIN/alerter" <<'EOF'
+#!/bin/sh
+printf '%s\n' "alerter $*" >> "$CALLS"
+case "$*" in
+  *",Open in Xcode"*) [ -z "${REMOVE_PROJECT:-}" ] || rm -rf "$REMOVE_PROJECT"; printf 'Open in Xcode' ;;
+esac
+EOF
   NOTIFY_ARGS=(sim "T" "m" x6)
-  run_notify "ALERTER_REPLY=Open in Xcode" XCODE_RC=1 || fail "sim failed"
+  run_notify XCODE_RC=1 || fail "sim failed"
   wait_for_call "--subtitle Open in Xcode failed --message Xcode could not open $XCODE_WT/My App.xcodeproj --timeout 30 --group fm-info-x6"
 
   : >"$CALLS"
-  cat >"$FAKEBIN/alerter" <<EOF
-#!/bin/sh
-printf '%s\\n' "alerter \$*" >> "\$CALLS"
-case "\$*" in
-  *",Open in Xcode"*) rm -rf '$XCODE_WT/My App.xcodeproj'; printf 'Open in Xcode' ;;
-esac
-EOF
-  notify sim "T" "m" x6 || fail "sim failed"
+  run_notify REMOVE_PROJECT="$XCODE_WT/My App.xcodeproj" || fail "sim failed"
   wait_for_call "--subtitle Open in Xcode failed --message no Xcode project in the worktree of x6"
   assert_no_grep "open -a Xcode" "$CALLS" "nothing to open"
   assert_no_grep "Xcode opened via notification" "$CALLS" "a failure is not reported as opened"
