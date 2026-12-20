@@ -8,16 +8,18 @@
 #                                                            change URL on a forge fm-pr-lib.sh
 #                                                            supports, or Open in browser / Later
 #                                                            for any other url (plus Open Simulator
-#                                                            when a review simulator descriptor
-#                                                            exists), else Approve / Later; either
-#                                                            way plus Open App when a valid Mac
-#                                                            test build descriptor exists
+#                                                            and Open in Xcode when a review
+#                                                            simulator descriptor exists), else
+#                                                            Approve / Later; either way plus Open
+#                                                            App when a valid Mac test build
+#                                                            descriptor exists
 #   fm-notify.sh choose   <title> <message> [<ref>]          banner + Sosumi; Open / Later
 #   fm-notify.sh urgent   <title> <message> [<ref>]          Submarine + spoken phrase + alert that
 #                                                            ignores Do Not Disturb + terminal to front
 #   fm-notify.sh sim      <title> <message> <task-id> [<url>]
 #                                                            start the task's review simulator, then
-#                                                            Open Simulator / You drive / Remind / Later
+#                                                            Open Simulator / Open in Xcode / You drive /
+#                                                            Remind / Later
 #   fm-notify.sh sim-done <task-id>                          clear that task's notifications, reminder
 #                                                            and review hold
 #   fm-notify.sh remind-due                                  repost reminders whose time has passed
@@ -33,6 +35,7 @@
 # `bin/fm-inbox.sh note` when tmux cannot reach it:
 #   Approve         -> "Approved via notification: <ref>"
 #   Open Simulator  -> "Sim opened via notification: <ref>"
+#   Open in Xcode   -> "Xcode opened via notification: <ref>"
 #   You drive       -> "Sim drive via notification: <ref>"
 #   Open App        -> "App opened via notification: <ref>"
 # Approve only reports the press; it never merges or acts on its own.
@@ -42,6 +45,10 @@
 # launch_args (array).
 # `sim` requires sha to be a prefix of the task worktree HEAD named by `worktree=` in state/<task-id>.meta.
 # Opening the simulator writes data/<task-id>/sim-review.hold; `sim-done` removes it.
+#
+# Open in Xcode opens the first *.xcworkspace, else the first *.xcodeproj, at the root of the task
+# worktree; with neither, the button is left out. It looks again when pressed, and posts the reason
+# as an `info` notification if the project is gone or does not open.
 #
 # Mac test build descriptor (read by `waiting`): data/<task-id>/mac-review.json with keys app_path
 # (absolute path to the built .app), bundle_id and sha (the commit the build came from, at least 7
@@ -253,9 +260,11 @@ tell_supervisor() {
   fi
 }
 
+task_worktree() { sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1; }
+
 worktree_head() {
   local wt
-  wt="$(sed -n 's/^worktree=//p' "$STATE/$REF.meta" 2>/dev/null | head -1)"
+  wt="$(task_worktree)"
   [ -z "$wt" ] || git -C "$wt" rev-parse HEAD 2>/dev/null || true
 }
 
@@ -316,6 +325,34 @@ open_sim() {
   fi
   : >"$DATA/$REF/sim-review.hold"
   log "opened sim $SIM_UDID for $REF"
+}
+
+# Print the Xcode project to open for the task; fail when its worktree has none.
+xcode_project() {
+  local wt p
+  wt="$(task_worktree)"
+  [ -n "$wt" ] || return 1
+  for p in "$wt"/*.xcworkspace "$wt"/*.xcodeproj; do
+    [ -d "$p" ] || continue
+    printf '%s\n' "$p"
+    return 0
+  done
+  return 1
+}
+
+open_xcode() {
+  local project problem
+  if ! project="$(xcode_project)"; then
+    problem="no Xcode project in the worktree of $REF"
+  elif ! open -a Xcode "$project" 2>/dev/null; then
+    problem="Xcode could not open $project"
+  else
+    log "opened $project in Xcode for $REF"
+    return 0
+  fi
+  log "open in Xcode failed for $REF: $problem"
+  NOTIFY_NO_REMIND=1 bash "$0" info "Open in Xcode failed" "$problem" "$REF"
+  return 1
 }
 
 # Print the bundle id of the app at path $1; fail when it cannot be read.
@@ -449,6 +486,7 @@ handle() {
     Approve) tell_supervisor "Approved via notification: $REF" ;;
     "Open PR" | "Open in browser") open_url ;;
     "Open Simulator") open_sim && tell_supervisor "Sim opened via notification: $REF" ;;
+    "Open in Xcode") open_xcode && tell_supervisor "Xcode opened via notification: $REF" ;;
     "You drive") open_sim && tell_supervisor "Sim drive via notification: $REF" ;;
     "Open App") open_app && tell_supervisor "App opened via notification: $REF" ;;
     "$REMIND_LABEL") remind_schedule ;;
@@ -494,7 +532,10 @@ case "$LEVEL" in
     actions=Approve dropdown=Choose
     if [ -n "$URL" ]; then
       actions="$(url_label)" dropdown=Open
-      ! sim_load || actions="$actions,Open Simulator"
+      if sim_load; then
+        actions="$actions,Open Simulator"
+        ! xcode_project >/dev/null || actions="$actions,Open in Xcode"
+      fi
     fi
     if mac_load; then
       actions="$actions,Open App"
@@ -523,9 +564,11 @@ case "$LEVEL" in
       exit 5
     fi
     sim_ensure_running || { echo "sim: app is not running on $SIM_UDID (see $LOG)" >&2; exit 4; }
+    actions="Open Simulator"
+    ! xcode_project >/dev/null || actions="$actions,Open in Xcode"
     sound Hero
     post --title "$APP_TITLE: ready to test" --subtitle "$TITLE" --message "$MSG" \
-      --actions "Open Simulator,You drive,$REMIND_LABEL" --dropdown-label "Test" --close-label "Later"
+      --actions "$actions,You drive,$REMIND_LABEL" --dropdown-label "Test" --close-label "Later"
     ;;
   urgent)
     (

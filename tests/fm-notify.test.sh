@@ -4,7 +4,7 @@
 # Every external effect is a recording shim on PATH (alerter, afplay, say,
 # osascript, open, tmux, xcrun, ditto, plutil, nohup, timeout) and FM_HOME, HOME
 # and NOTIFY_APPLICATIONS_DIR are temp folders, so no case posts a real
-# notification, plays a sound, types into a pane, boots a simulator or touches
+# notification, plays a sound, types into a pane, boots a simulator, opens Xcode or touches
 # an installed app or the Trash. Button presses are simulated by the alerter shim printing the
 # reply named in ALERTER_REPLY; the handler runs in the background, so those
 # cases wait for its recorded effect with a bounded poll.
@@ -31,7 +31,7 @@ make_shims() {
   done
   printf '#!/bin/sh\nprintf "%%s\\n" "alerter $*" >> "$CALLS"\ncase "$*" in --remove*) exit 0 ;; esac\nprintf "%%s" "${ALERTER_REPLY:-}"\n' >"$bin/alerter"
   printf '#!/bin/sh\nprintf "%%s\\n" "tmux $*" >> "$CALLS"\nexit "${TMUX_RC:-0}"\n' >"$bin/tmux"
-  printf '#!/bin/sh\nprintf "%%s\\n" "open $*" >> "$CALLS"\n[ "$1" != -Ra ]\n' >"$bin/open"
+  printf '#!/bin/sh\nprintf "%%s\\n" "open $*" >> "$CALLS"\n[ "$2" != Xcode ] || exit "${XCODE_RC:-0}"\n[ "$1" != -Ra ]\n' >"$bin/open"
   printf '#!/bin/sh\nshift\nexec "$@"\n' >"$bin/timeout"
   # APP_PIDS_FILE holds the pids of the running app; QUIT_WORKS=0 is an app that ignores quit.
   cat >"$bin/osascript" <<'EOF'
@@ -416,6 +416,87 @@ test_osascript_fallback_passes_text_as_arguments() {
   pass "fm-notify: without alerter it posts a plain banner with text as arguments"
 }
 
+# A task with a review simulator and a worktree whose path contains a space.
+write_xcode_task() {
+  local id=$1
+  shift
+  XCODE_WT="$HOME_DIR/wt $id"
+  mkdir -p "$XCODE_WT"
+  local project
+  for project in "$@"; do mkdir "$XCODE_WT/$project"; done
+  printf 'worktree=%s\n' "$XCODE_WT" >"$HOME_DIR/state/$id.meta"
+  write_descriptor "$id"
+}
+
+test_open_in_xcode_button_needs_a_simulator_and_a_project() {
+  new_home
+  local url=https://github.com/example/app/pull/1
+  write_xcode_task x1 "My App.xcodeproj"
+  notify sim "T" "m" x1 || fail "sim failed"
+  wait_for_call "--actions Open Simulator,Open in Xcode,You drive,Remind in 15 min --dropdown-label Test --close-label Later --group fm-sim-x1"
+  notify waiting "PR" "ready" x1 "$url" || fail "waiting failed"
+  wait_for_call "--actions Open PR,Open Simulator,Open in Xcode --dropdown-label Open --close-label Later --group fm-waiting-x1"
+  : >"$CALLS"
+  notify waiting "Plan" "approve?" x1 || fail "waiting without url failed"
+  wait_for_call "--actions Approve --close-label Later --group fm-waiting-x1"
+  rm "$HOME_DIR/data/x1/sim-review.json"
+  notify waiting "PR" "ready" x1 "$url" || fail "waiting without simulator failed"
+  wait_for_call "--actions Open PR --close-label Later --group fm-waiting-x1"
+
+  write_xcode_task x2
+  notify sim "T" "m" x2 || fail "sim without project failed"
+  wait_for_call "--actions Open Simulator,You drive,Remind in 15 min --dropdown-label Test --close-label Later --group fm-sim-x2"
+  notify waiting "PR" "ready" x2 "$url" || fail "waiting without project failed"
+  wait_for_call "--actions Open PR,Open Simulator --dropdown-label Open --close-label Later --group fm-waiting-x2"
+
+  write_mac_build x3
+  write_descriptor x3
+  mkdir "$HOME_DIR/wt/Demo.xcodeproj"
+  notify waiting "PR" "ready" x3 "$url" || fail "waiting with both builds failed"
+  wait_for_call "--actions Open PR,Open Simulator,Open in Xcode,Open App --dropdown-label Open --close-label Later --group fm-waiting-x3"
+  pass "fm-notify: Open in Xcode follows Open Simulator when the worktree has an Xcode project"
+}
+
+test_open_in_xcode_opens_the_project() {
+  new_home
+  write_xcode_task x4 "A App.xcodeproj" "My App.xcworkspace"
+  NOTIFY_ARGS=(waiting "PR" "ready" x4 "https://github.com/example/app/pull/1")
+  run_notify "ALERTER_REPLY=Open in Xcode" || fail "waiting failed"
+  wait_for_call "tmux send-keys -t firstmate:firstmate -l Xcode opened via notification: x4"
+  assert_grep "open -a Xcode $XCODE_WT/My App.xcworkspace" "$CALLS" "the workspace wins over the project"
+  assert_no_grep "xcrun" "$CALLS" "no simulator is touched"
+
+  write_xcode_task x5 "My App.xcodeproj"
+  NOTIFY_ARGS=(sim "T" "m" x5)
+  run_notify "ALERTER_REPLY=Open in Xcode" || fail "sim failed"
+  wait_for_call "tmux send-keys -t firstmate:firstmate -l Xcode opened via notification: x5"
+  assert_grep "open -a Xcode $XCODE_WT/My App.xcodeproj" "$CALLS" "the project opens without a workspace"
+  assert_absent "$HOME_DIR/data/x5/sim-review.hold" "no review hold"
+  pass "fm-notify: Open in Xcode opens the workspace, else the project, then tells the supervisor"
+}
+
+test_open_in_xcode_failure_is_reported() {
+  new_home
+  write_xcode_task x6 "My App.xcodeproj"
+  NOTIFY_ARGS=(sim "T" "m" x6)
+  run_notify "ALERTER_REPLY=Open in Xcode" XCODE_RC=1 || fail "sim failed"
+  wait_for_call "--subtitle Open in Xcode failed --message Xcode could not open $XCODE_WT/My App.xcodeproj --timeout 30 --group fm-info-x6"
+
+  : >"$CALLS"
+  cat >"$FAKEBIN/alerter" <<EOF
+#!/bin/sh
+printf '%s\\n' "alerter \$*" >> "\$CALLS"
+case "\$*" in
+  *",Open in Xcode"*) rm -rf '$XCODE_WT/My App.xcodeproj'; printf 'Open in Xcode' ;;
+esac
+EOF
+  notify sim "T" "m" x6 || fail "sim failed"
+  wait_for_call "--subtitle Open in Xcode failed --message no Xcode project in the worktree of x6"
+  assert_no_grep "open -a Xcode" "$CALLS" "nothing to open"
+  assert_no_grep "Xcode opened via notification" "$CALLS" "a failure is not reported as opened"
+  pass "fm-notify: Open in Xcode says why when the project is gone or does not open"
+}
+
 test_open_app_button_needs_a_valid_descriptor() {
   new_home
   write_mac_build m1
@@ -564,6 +645,9 @@ fm_test_run \
   test_tmux_target_config_beats_caller_pane \
   test_short_sha_and_failed_drive \
   test_osascript_fallback_passes_text_as_arguments \
+  test_open_in_xcode_button_needs_a_simulator_and_a_project \
+  test_open_in_xcode_opens_the_project \
+  test_open_in_xcode_failure_is_reported \
   test_open_app_button_needs_a_valid_descriptor \
   test_open_app_installs_and_opens \
   test_open_app_refuses_and_says_why \
