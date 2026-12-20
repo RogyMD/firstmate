@@ -1,0 +1,141 @@
+1. sim notification, task with an Xcode project
+   exit 0
+   FAIL missing: [Open Simulator,Open in Xcode,You drive,Remind in 15 min]
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [Login] [--message] [Try it] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t1]
+2. waiting notification with PR and review simulator
+   exit 0
+   FAIL missing: [Open PR,Open Simulator,Open in Xcode]
+   --- everything the script asked macOS/tmux to do
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [Login] [--message] [Ready] [--actions] [Open PR,Open Simulator] [--dropdown-label] [Open] [--close-label] [Later] [--group] [fm-waiting-t2]
+3. press Open in Xcode on sim; workspace and project both present
+   exit 0
+   FAIL missing: open [-a] [Xcode] [<lab>/h61497858/wt [$a] it's t3/Z.xcworkspace]
+   FAIL missing: send-keys -t lab:pane -l Xcode opened via notification: t3
+   FAIL missing: send-keys -t lab:pane Enter
+   OK   no simulator review hold
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [Login] [--message] [Try it] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t3]
+4. press Open in Xcode on waiting; only a project; starts no simulator
+   exit 0
+   FAIL missing: open [-a] [Xcode] [<lab>/h292371813/wt [$a] it's t4/A.xcodeproj]
+   FAIL missing: send-keys -t lab:pane Enter
+   OK   absent: xcrun
+   OK   absent: [Simulator]
+   --- everything the script asked macOS/tmux to do
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [Login] [--message] [Ready] [--actions] [Open PR,Open Simulator] [--dropdown-label] [Open] [--close-label] [Later] [--group] [fm-waiting-t4]
+5. no Open Simulator => no Open in Xcode
+   exit 0
+   OK   recorded: [--actions] [Approve]
+   exit 0
+   OK   recorded: [--actions] [Open PR]
+sim: no descriptor at <lab>/h443029559/data/t5/sim-review.json
+   exit 3
+   OK   absent: Open in Xcode
+   --- everything the script asked macOS/tmux to do
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [Plan] [--message] [Approve?] [--actions] [Approve] [--close-label] [Later] [--group] [fm-waiting-t5]
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [PR] [--message] [r] [--actions] [Open PR] [--close-label] [Later] [--group] [fm-waiting-t5]
+6. worktree without an Xcode project (a plain file named like one does not count)
+   exit 0
+   OK   recorded: [Open Simulator,You drive,Remind in 15 min]
+   exit 0
+   OK   recorded: [Open PR,Open Simulator]
+   OK   absent: Open in Xcode
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [T] [--message] [m] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t6]
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [T] [--message] [m] [--actions] [Open PR,Open Simulator] [--dropdown-label] [Open] [--close-label] [Later] [--group] [fm-waiting-t6]
+7a. Xcode refuses to open
+   exit 0
+   FAIL missing: [Open in Xcode failed] [--message] [Xcode could not open <lab>/h1090327627/wt [$a] it's t7/A.xcodeproj]
+   OK   absent: Xcode opened via
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [T] [--message] [m] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t7]
+7b. project deleted between posting and press
+   exit 0
+   FAIL missing: [Open in Xcode failed] [--message] [no Xcode project in the worktree of t8]
+   OK   absent: [Xcode]
+   OK   absent: Xcode opened via
+   --- everything the script asked macOS/tmux to do
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: waiting for you] [--subtitle] [T] [--message] [m] [--actions] [Open PR,Open Simulator] [--dropdown-label] [Open] [--close-label] [Later] [--group] [fm-waiting-t8]
+8. Open Simulator and You drive still work beside the new button
+   exit 0
+   OK   recorded: -l Sim opened via notification: t9
+   exit 0
+   OK   recorded: -l Sim drive via notification: t9
+   OK   absent: [Xcode]
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [T] [--message] [m] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t9]
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | open [-Ra] [DeviceHub]
+   | open [-a] [Simulator] [--args] [-CurrentDeviceUDID] [SIM-1]
+   | tmux send-keys -t lab:pane -l Sim opened via notification: t9
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | tmux send-keys -t lab:pane Enter
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [T] [--message] [m] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t9]
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | open [-Ra] [DeviceHub]
+   | open [-a] [Simulator] [--args] [-CurrentDeviceUDID] [SIM-1]
+   | tmux send-keys -t lab:pane -l Sim drive via notification: t9
+9. Remind, then the reposted notification still offers Open in Xcode
+   exit 0
+   exit 0
+   FAIL missing: [Open Simulator,Open in Xcode,You drive,Remind in 15 min]
+   --- everything the script asked macOS/tmux to do
+   | xcrun simctl list devices -j
+   | xcrun simctl boot SIM-1
+   | xcrun simctl bootstatus SIM-1 -b
+   | xcrun simctl get_app_container SIM-1 com.example.app
+   | xcrun simctl launch SIM-1 com.example.app
+   | afplay /System/Library/Sounds/Hero.aiff
+   | alerter [--title] [Firstmate: ready to test] [--subtitle] [T] [--message] [m] [--actions] [Open Simulator,You drive,Remind in 15 min] [--dropdown-label] [Test] [--close-label] [Later] [--group] [fm-sim-t10]
+
+failed checks: 10
